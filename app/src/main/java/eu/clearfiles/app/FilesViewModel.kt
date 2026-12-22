@@ -6,42 +6,57 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import eu.clearfiles.app.core.Decision
 import eu.clearfiles.app.core.Entry
+import eu.clearfiles.app.core.FileKind
+import eu.clearfiles.app.core.IndexedFile
 import eu.clearfiles.app.core.Listing
+import eu.clearfiles.app.core.Query
 import eu.clearfiles.app.core.SortKey
 import eu.clearfiles.app.core.TrashedItem
 import eu.clearfiles.app.core.favoritePath
 import eu.clearfiles.app.core.followMoves
 import eu.clearfiles.app.core.list
+import eu.clearfiles.app.core.recent
+import eu.clearfiles.app.core.search
 import eu.clearfiles.app.core.showLowSpaceHint
 import eu.clearfiles.app.core.sortEntries
+import eu.clearfiles.app.core.withoutNested
 import eu.clearfiles.app.data.ViewOptions
 import eu.clearfiles.app.work.Finished
 import eu.clearfiles.app.work.PurgeJob
 import eu.clearfiles.app.work.Task
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-sealed interface Screen {
-    data class Folder(val dir: File) : Screen
-    data object Trash : Screen
-}
-
 /** What was read from [dir], already sorted as in [options]. */
 data class FolderContent(val dir: File, val listing: Listing, val options: ViewOptions)
+
+/** What was found for [screen]. [isComplete] is false until the storage has been read for the first time. */
+data class Results(val screen: Screen, val entries: List<Entry>, val isComplete: Boolean)
+
+/** Room on the storage, in bytes. */
+data class Space(val free: Long, val total: Long)
 
 /** [bytes] is the size of all [items] together. */
 data class TrashContent(val items: List<TrashedItem>, val bytes: Long)
@@ -54,21 +69,25 @@ data class Transfer(val sources: List<File>, val isMove: Boolean)
 
 /** Coming back to the app within this time does not read the whole storage again. */
 private const val INDEX_MAX_AGE_MS = 60_000L
-private const val DIR = "dir"
-private const val IN_TRASH = "in_trash"
 
+/** Typing goes on for this long before a search starts. */
+private const val TYPING_MS = 150L
+private const val STACK = "stack"
+
+@OptIn(ExperimentalCoroutinesApi::class)
 class FilesViewModel(application: Application, private val saved: SavedStateHandle) : AndroidViewModel(application) {
     private val app = application as ClearFilesApp
     val volume = app.volume
     val thumbnails = app.thumbnails
 
-    private val dir = saved.getStateFlow(DIR, volume.root.path)
-    private val currentDir get() = File(dir.value)
-    private val inTrash = saved.getStateFlow(IN_TRASH, false)
-    val screen: StateFlow<Screen> = combine(dir, inTrash, ::screenOf)
-        .stateIn(viewModelScope, SharingStarted.Eagerly, screenOf(dir.value, inTrash.value))
+    private val _stack = MutableStateFlow(
+        saved.get<ArrayList<String>>(STACK)?.let(BackStack::decode) ?: BackStack(listOf(Screen.Home)),
+    )
+    val stack: StateFlow<BackStack> = _stack.asStateFlow()
+    private val currentDir get() = (_stack.value.top as? Screen.Folder)?.dir
 
-    private fun screenOf(dir: String, inTrash: Boolean) = if (inTrash) Screen.Trash else Screen.Folder(File(dir))
+    /** Set when the user opens the search, so that the keyboard comes up once. */
+    var focusSearch = false
 
     private val locale get() = app.resources.configuration.locales[0]
 
@@ -79,8 +98,16 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
     val content: StateFlow<FolderContent?> = _content.asStateFlow()
     private var reading: Job? = null
 
+    /** Null while no results are open. */
+    private val _results = MutableStateFlow<Results?>(null)
+    val results: StateFlow<Results?> = _results.asStateFlow()
+
     private val _selection = MutableStateFlow<Set<File>>(emptySet())
     val selection: StateFlow<Set<File>> = _selection.asStateFlow()
+
+    /** Whether the selection may be moved, renamed or deleted. Takes too long for the main thread with many files. */
+    val canChangeSelection: StateFlow<Boolean> = _selection.mapLatest { files -> files.none(volume::isProtected) }
+        .flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, true)
     private val _transfer = MutableStateFlow<Transfer?>(null)
     val transfer: StateFlow<Transfer?> = _transfer.asStateFlow()
 
@@ -104,6 +131,10 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
     private val _lowSpace = MutableStateFlow<Long?>(null)
     val lowSpace: StateFlow<Long?> = _lowSpace.asStateFlow()
 
+    /** Null until it has been read. */
+    private val _space = MutableStateFlow<Space?>(null)
+    val space: StateFlow<Space?> = _space.asStateFlow()
+
     val running = app.runner.running
     val progress = app.runner.progress
     val conflict = app.runner.conflict
@@ -125,25 +156,83 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
             }
         }
         viewModelScope.launch { options.filterNotNull().collect { read(orParent = true) } }
+        viewModelScope.launch(Dispatchers.Default) {
+            combine(_stack.map { it.top }.distinctUntilChanged(), app.index.files, options.filterNotNull(), ::Triple)
+                .collectLatest { (screen, files, options) -> find(screen, files, options) }
+        }
     }
 
-    fun open(dir: File) {
+    private suspend fun find(screen: Screen, files: List<IndexedFile>?, options: ViewOptions) {
+        if (screen !is Screen.Search && screen !is Screen.Category && screen != Screen.Recent) {
+            _results.value = null
+            return
+        }
+        val before = _results.value?.screen
+        if (screen is Screen.Search && before is Screen.Search && screen.query.text != before.query.text) delay(TYPING_MS)
+        val now = System.currentTimeMillis()
+        fun sorted(query: Query) =
+            sortEntries(search(files.orEmpty(), query, options.showHidden, now), options.resultSort, options.resultDescending, locale)
+        val entries = when (screen) {
+            is Screen.Search -> sorted(screen.query)
+            is Screen.Category -> sorted(Query(kind = screen.kind))
+            else -> recent(files.orEmpty(), options.showHidden, now)
+        }
+        currentCoroutineContext().ensureActive()
+        _results.value = Results(screen, entries, isComplete = files != null)
+        if (_selection.value.isEmpty()) return
+        val existing = entries.mapTo(HashSet()) { it.file }
+        if (_stack.value.top == screen) _selection.update { it intersect existing }
+    }
+
+    /** Opens a folder, on the way back below the folder the user came in through. */
+    fun open(dir: File) = go(_stack.value.openFolder(dir), orParent = false)
+
+    /** Opens results, the start page or the trash. */
+    fun open(screen: Screen) = go(_stack.value.push(screen))
+
+    fun openSearch(kind: FileKind? = null) {
+        focusSearch = true
+        open(Screen.Search(Query(kind = kind)))
+    }
+
+    fun setQuery(query: Query) {
+        if (_stack.value.top is Screen.Search) show(_stack.value.replaceTop(Screen.Search(query)))
+    }
+
+    /** Opens the folder of [file] and scrolls to it. */
+    fun showInFolder(file: File) = go(_stack.value.push(Screen.Folder(file.parentFile ?: volume.root, reveal = file)))
+
+    /** The file to scroll to has been reached. */
+    fun revealed() {
+        val top = _stack.value.top
+        if (top is Screen.Folder) show(_stack.value.replaceTop(top.copy(reveal = null)))
+    }
+
+    fun back() {
+        _stack.value.back(volume.root)?.let { go(it) }
+    }
+
+    private fun go(stack: BackStack, orParent: Boolean = true) {
         clearSelection()
-        saved[DIR] = dir.path
-        read(orParent = false)
+        show(stack)
+        read(orParent)
     }
 
-    /** Goes to the folder above; false in the root. */
-    fun up(): Boolean {
-        if (currentDir == volume.root) return false
-        open(currentDir.parentFile ?: volume.root)
-        return true
+    private fun show(stack: BackStack) {
+        _stack.value = stack
+        saved[STACK] = stack.encode()
     }
 
     fun refresh() {
         read(orParent = true)
         readTrash()
         favoritesChecked.update { it + 1 }
+    }
+
+    /** [files] turned out to be gone. */
+    fun missing(files: List<File>) {
+        refresh()
+        app.scope.launch(Dispatchers.IO) { app.index.update(files) }
     }
 
     /** The app comes to the front. */
@@ -155,16 +244,6 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
             app.runner.purgeExpired()
             readTrash()
         }
-    }
-
-    fun openTrash() {
-        clearSelection()
-        saved[IN_TRASH] = true
-    }
-
-    fun closeTrash() {
-        clearSelection()
-        saved[IN_TRASH] = false
     }
 
     fun toggleTrash(item: TrashedItem) = _trashSelection.update { if (item.id in it) it - item.id else it + item.id }
@@ -185,8 +264,9 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
     fun toggle(file: File) = _selection.update { if (file in it) it - file else it + file }
 
     fun selectAll() {
-        val listing = _content.value?.takeIf { it.dir == currentDir }?.listing as? Listing.Loaded ?: return
-        _selection.value = listing.entries.mapTo(LinkedHashSet()) { it.file }
+        val listing = _content.value?.takeIf { it.dir == currentDir }?.listing as? Listing.Loaded
+        val entries = listing?.entries ?: _results.value?.takeIf { it.screen == _stack.value.top }?.entries ?: return
+        _selection.value = entries.mapTo(LinkedHashSet()) { it.file }
     }
 
     fun clearSelection() {
@@ -196,8 +276,8 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
 
     /** Takes the selection along to another folder. */
     fun beginTransfer(isMove: Boolean) {
-        _transfer.value = Transfer(_selection.value.toList(), isMove)
-        clearSelection()
+        _transfer.value = Transfer(withoutNested(_selection.value.toList()), isMove)
+        go(_stack.value.forTransfer(Screen.Home))
     }
 
     fun endTransfer() {
@@ -206,7 +286,8 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
 
     fun transferHere() {
         val transfer = _transfer.value ?: return
-        val task = if (transfer.isMove) Task.Move(transfer.sources, currentDir) else Task.Copy(transfer.sources, currentDir)
+        val dir = currentDir ?: return
+        val task = if (transfer.isMove) Task.Move(transfer.sources, dir) else Task.Copy(transfer.sources, dir)
         if (start(task)) endTransfer()
     }
 
@@ -216,9 +297,9 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
         viewModelScope.launch { app.favorites.update { if (path in it) it - path else it + path } }
     }
 
-    fun deleteSelection() = start(Task.Delete(_selection.value.toList()))
+    fun deleteSelection() = start(Task.Delete(withoutNested(_selection.value.toList())))
     fun rename(file: File, newName: String) = start(Task.Rename(file, newName))
-    fun createFolder(name: String) = start(Task.CreateFolder(currentDir, name))
+    fun createFolder(parent: File, name: String) = start(Task.CreateFolder(parent, name))
 
     /** False while another task runs. */
     fun start(task: Task): Boolean {
@@ -241,17 +322,18 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
             val content = withContext(Dispatchers.IO) { TrashContent(app.trash.items(), app.trash.size()) }
             _trashContent.value = content
             _trashSelection.update { selected -> content.items.map { it.id }.filterTo(LinkedHashSet()) { it in selected } }
-            val free = withContext(Dispatchers.IO) { volume.root.usableSpace }
-            _lowSpace.value = content.bytes.takeIf { showLowSpaceHint(free, it, app.lowSpaceDismissed) }
+            val space = withContext(Dispatchers.IO) { Space(volume.root.usableSpace, volume.root.totalSpace) }
+            _space.value = space
+            _lowSpace.value = content.bytes.takeIf { showLowSpaceHint(space.free, it, app.lowSpaceDismissed) }
         }
     }
 
     /** [orParent] moves up to the next folder that still exists. */
     private fun read(orParent: Boolean) {
         reading?.cancel()
+        val wanted = currentDir ?: return
         reading = viewModelScope.launch {
             val options = options.filterNotNull().first()
-            val wanted = currentDir
             val result = withContext(Dispatchers.IO) {
                 var dir = wanted
                 if (orParent) while (dir != volume.root && !volume.isLocked(dir) && !dir.isDirectory) dir = dir.parentFile ?: volume.root
@@ -261,7 +343,8 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
                 }
                 FolderContent(dir, listing, options)
             }
-            if (result.dir != wanted) saved[DIR] = result.dir.path
+            val top = _stack.value.top
+            if (result.dir != wanted && top is Screen.Folder) show(_stack.value.replaceTop(Screen.Folder(result.dir, top.entry)))
             _content.value = result
             val existing = (result.listing as? Listing.Loaded)?.entries.orEmpty().mapTo(HashSet()) { it.file }
             _selection.update { it intersect existing }

@@ -35,8 +35,6 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -65,13 +63,13 @@ fun TrashScreen(viewModel: FilesViewModel) {
     var dialog by rememberSaveable { mutableStateOf<TrashDialog?>(null) }
     var tapped by rememberSaveable { mutableStateOf<String?>(null) }
 
-    BackHandler { if (selection.isEmpty()) viewModel.closeTrash() else viewModel.clearSelection() }
+    BackHandler { if (selection.isEmpty()) viewModel.back() else viewModel.clearSelection() }
 
     Column(Modifier.fillMaxSize()) {
         if (selection.isEmpty()) {
             TopBar(
                 stringResource(R.string.trash),
-                navigation = { BarButton(R.drawable.ic_back, stringResource(R.string.back), onClick = viewModel::closeTrash) },
+                navigation = { BarButton(R.drawable.ic_back, stringResource(R.string.back), onClick = viewModel::back) },
             ) {
                 TextButton({ dialog = TrashDialog.EMPTY }, Modifier.heightIn(min = 48.dp), enabled = idle && items.isNotEmpty()) {
                     Text(stringResource(R.string.trash_empty_action))
@@ -167,11 +165,7 @@ private fun TrashRow(item: TrashedItem, selected: Boolean, onClick: () -> Unit, 
         }
         Column(Modifier.weight(1f)) {
             Text(item.content.name, color = colors.heading, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(
-                folder.ifEmpty { stringResource(R.string.internal_storage) }, color = colors.body, fontSize = 13.sp,
-                maxLines = 1, overflow = TextOverflow.StartEllipsis,
-                style = if (folder.isEmpty()) TextStyle.Default else TextStyle(textDirection = TextDirection.Ltr),
-            )
+            FolderName(folder)
             Text(pluralStringResource(R.plurals.days_left, days, days), color = colors.body, fontSize = 13.sp)
         }
     }

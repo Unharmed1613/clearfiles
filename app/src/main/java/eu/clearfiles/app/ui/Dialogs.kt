@@ -62,7 +62,6 @@ import eu.clearfiles.app.core.SortKey
 import eu.clearfiles.app.core.checkName
 import eu.clearfiles.app.core.countContents
 import eu.clearfiles.app.core.extensionStart
-import eu.clearfiles.app.data.ViewOptions
 import eu.clearfiles.app.data.kindOf
 import eu.clearfiles.app.ui.theme.LocalClearColors
 import eu.clearfiles.app.work.Finished
@@ -80,17 +79,17 @@ private fun SortKey.label() = when (this) {
 }
 
 @Composable
-fun SortDialog(options: ViewOptions, onChange: ((ViewOptions) -> ViewOptions) -> Unit, onDismiss: () -> Unit) = AlertDialog(
+fun SortDialog(sort: SortKey, descending: Boolean, onChange: (sort: SortKey, descending: Boolean) -> Unit, onDismiss: () -> Unit) = AlertDialog(
     onDismissRequest = onDismiss,
     title = { Text(stringResource(R.string.sort)) },
     text = {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             SortKey.entries.forEach { key ->
-                RadioRow(stringResource(key.label()), options.sort == key) { onChange { it.copy(sort = key) } }
+                RadioRow(stringResource(key.label()), sort == key) { onChange(key, descending) }
             }
             HorizontalDivider(Modifier.padding(vertical = 8.dp), color = LocalClearColors.current.tint)
-            RadioRow(stringResource(R.string.sort_ascending), !options.descending) { onChange { it.copy(descending = false) } }
-            RadioRow(stringResource(R.string.sort_descending), options.descending) { onChange { it.copy(descending = true) } }
+            RadioRow(stringResource(R.string.sort_ascending), !descending) { onChange(sort, false) }
+            RadioRow(stringResource(R.string.sort_descending), descending) { onChange(sort, true) }
         }
     },
     confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } },

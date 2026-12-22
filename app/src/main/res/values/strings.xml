@@ -152,4 +152,33 @@
         <item quantity="one">%d day left</item>
         <item quantity="other">%d days left</item>
     </plurals>
+    <string name="search">Search</string>
+    <string name="search_field">Search all files</string>
+    <string name="search_clear">Clear</string>
+    <string name="search_hint">Enter a name or choose a filter.</string>
+    <string name="search_nothing">Nothing found</string>
+    <string name="search_reading">Reading storage…</string>
+    <string name="filter_kind">Kind</string>
+    <string name="filter_changed">Changed</string>
+    <string name="filter_any">Any</string>
+    <string name="filter_size">At least %1$s</string>
+    <string name="show_in_folder">Show in folder</string>
+    <string name="recent">Recently changed</string>
+    <string name="category_images">Images</string>
+    <string name="category_videos">Videos</string>
+    <string name="category_audio">Audio</string>
+    <string name="category_documents">Documents</string>
+    <string name="category_downloads">Downloads</string>
+    <string name="category_apks">APKs</string>
+    <string name="home_categories">Categories</string>
+    <string name="home_favorites">Favorites</string>
+    <string name="home_storage">Storage</string>
+    <string name="home_no_favorites">Open a folder and choose “Add to favorites” in the menu.</string>
+    <string name="home_space">%1$s of %2$s free</string>
+    <string name="favorite_add">Add to favorites</string>
+    <string name="favorite_remove">Remove from favorites</string>
+    <plurals name="filter_days">
+        <item quantity="one">Last %d day</item>
+        <item quantity="other">Last %d days</item>
+    </plurals>
 </resources>

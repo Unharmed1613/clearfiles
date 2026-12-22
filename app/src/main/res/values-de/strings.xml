@@ -151,4 +151,33 @@
         <item quantity="one">noch %d Tag</item>
         <item quantity="other">noch %d Tage</item>
     </plurals>
+    <string name="search">Suche</string>
+    <string name="search_field">Alle Dateien durchsuchen</string>
+    <string name="search_clear">Leeren</string>
+    <string name="search_hint">Gib einen Namen ein oder wähle einen Filter.</string>
+    <string name="search_nothing">Nichts gefunden</string>
+    <string name="search_reading">Speicher wird eingelesen …</string>
+    <string name="filter_kind">Art</string>
+    <string name="filter_changed">Geändert</string>
+    <string name="filter_any">Alle</string>
+    <string name="filter_size">Ab %1$s</string>
+    <string name="show_in_folder">Im Ordner zeigen</string>
+    <string name="recent">Zuletzt geändert</string>
+    <string name="category_images">Bilder</string>
+    <string name="category_videos">Videos</string>
+    <string name="category_audio">Audio</string>
+    <string name="category_documents">Dokumente</string>
+    <string name="category_downloads">Downloads</string>
+    <string name="category_apks">APKs</string>
+    <string name="home_categories">Kategorien</string>
+    <string name="home_favorites">Favoriten</string>
+    <string name="home_storage">Speicher</string>
+    <string name="home_no_favorites">Öffne einen Ordner und wähle im Menü „Zu Favoriten hinzufügen“.</string>
+    <string name="home_space">%1$s von %2$s frei</string>
+    <string name="favorite_add">Zu Favoriten hinzufügen</string>
+    <string name="favorite_remove">Aus Favoriten entfernen</string>
+    <plurals name="filter_days">
+        <item quantity="one">Letzter %d Tag</item>
+        <item quantity="other">Letzte %d Tage</item>
+    </plurals>
 </resources>

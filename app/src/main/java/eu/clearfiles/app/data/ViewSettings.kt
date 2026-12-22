@@ -18,15 +18,20 @@ private val GRID = booleanPreferencesKey("grid")
 private val SORT = stringPreferencesKey("sort")
 private val DESCENDING = booleanPreferencesKey("descending")
 private val SHOW_HIDDEN = booleanPreferencesKey("show_hidden")
+private val RESULT_SORT = stringPreferencesKey("result_sort")
+private val RESULT_DESCENDING = booleanPreferencesKey("result_descending")
 
 data class ViewOptions(
     val grid: Boolean = false,
     val sort: SortKey = SortKey.NAME,
     val descending: Boolean = false,
     val showHidden: Boolean = false,
+    /** Search results and categories have an order of their own. */
+    val resultSort: SortKey = SortKey.DATE,
+    val resultDescending: Boolean = true,
 )
 
-/** One view for all folders. */
+/** One view for all folders, and one order for all results. */
 class ViewSettings(private val context: Context) {
     val options: Flow<ViewOptions> = context.settings.data.map(::read).distinctUntilChanged()
 
@@ -37,6 +42,8 @@ class ViewSettings(private val context: Context) {
             it[SORT] = new.sort.name
             it[DESCENDING] = new.descending
             it[SHOW_HIDDEN] = new.showHidden
+            it[RESULT_SORT] = new.resultSort.name
+            it[RESULT_DESCENDING] = new.resultDescending
         }
     }
 
@@ -45,5 +52,7 @@ class ViewSettings(private val context: Context) {
         sort = SortKey.entries.find { it.name == preferences[SORT] } ?: SortKey.NAME,
         descending = preferences[DESCENDING] ?: false,
         showHidden = preferences[SHOW_HIDDEN] ?: false,
+        resultSort = SortKey.entries.find { it.name == preferences[RESULT_SORT] } ?: SortKey.DATE,
+        resultDescending = preferences[RESULT_DESCENDING] ?: true,
     )
 }

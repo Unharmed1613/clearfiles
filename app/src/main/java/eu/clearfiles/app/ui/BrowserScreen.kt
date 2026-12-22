@@ -39,7 +39,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.SaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -71,23 +70,25 @@ import eu.clearfiles.app.ui.theme.LocalClearColors
 import eu.clearfiles.app.work.Task
 import java.io.File
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
-private enum class Dialog { SORT, INFO, NEW_FOLDER, RENAME, DETAILS }
+private enum class Dialog { SORT, INFO, NEW_FOLDER }
 
 @Composable
 fun BrowserScreen(viewModel: FilesViewModel) {
     val snackbar = remember { SnackbarHostState() }
     val conflict by viewModel.conflict.collectAsStateWithLifecycle()
-    val screen by viewModel.screen.collectAsStateWithLifecycle()
-    // Outside the screens, so that the way through the trash and back keeps the scroll positions.
-    val folderStates = rememberSaveableStateHolder()
+    val stack by viewModel.stack.collectAsStateWithLifecycle()
+    // Outside the screens, so that the way through other screens and back keeps the scroll positions.
+    val states = rememberSaveableStateHolder()
 
     Box(Modifier.fillMaxSize().background(LocalClearColors.current.page).safeDrawingPadding()) {
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f)) {
-                when (val current = screen) {
-                    is Screen.Folder -> FolderScreen(viewModel, current.dir, folderStates, snackbar)
+                when (val current = stack.top) {
+                    Screen.Home -> HomeScreen(viewModel)
+                    is Screen.Folder -> FolderScreen(viewModel, current, states, snackbar)
+                    is Screen.Search, is Screen.Category, Screen.Recent ->
+                        ResultsScreen(viewModel, current, "results ${stack.screens.lastIndex}", states, snackbar)
                     Screen.Trash -> TrashScreen(viewModel)
                 }
                 SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
@@ -101,7 +102,8 @@ fun BrowserScreen(viewModel: FilesViewModel) {
 }
 
 @Composable
-private fun FolderScreen(viewModel: FilesViewModel, dir: File, folderStates: SaveableStateHolder, snackbar: SnackbarHostState) {
+private fun FolderScreen(viewModel: FilesViewModel, screen: Screen.Folder, states: SaveableStateHolder, snackbar: SnackbarHostState) {
+    val dir = screen.dir
     val content by viewModel.content.collectAsStateWithLifecycle()
     val options by viewModel.options.collectAsStateWithLifecycle()
     val selection by viewModel.selection.collectAsStateWithLifecycle()
@@ -109,73 +111,33 @@ private fun FolderScreen(viewModel: FilesViewModel, dir: File, folderStates: Sav
     val running by viewModel.running.collectAsStateWithLifecycle()
     val root = viewModel.volume.root
     val idle = running == null
-    val context = LocalContext.current
-    val resources = LocalResources.current
-    val scope = rememberCoroutineScope()
+    val opener = rememberFileOpener(viewModel, snackbar)
     var dialog by rememberSaveable { mutableStateOf<Dialog?>(null) }
 
-    fun say(message: String) {
-        scope.launch {
-            snackbar.currentSnackbarData?.dismiss()
-            snackbar.showSnackbar(message)
-        }
-    }
-
-    fun openWith(file: File, choose: Boolean) {
-        val message = when (openFile(context, file, choose)) {
-            OpenResult.Opened -> return
-            OpenResult.NoApp -> R.string.open_no_app
-            OpenResult.Apk -> R.string.open_apk
-            OpenResult.Missing -> R.string.open_missing.also { viewModel.refresh() }
-        }
-        say(resources.getString(message))
-    }
-
-    fun share(files: List<File>) {
-        if (files.any { !it.exists() }) {
-            viewModel.refresh()
-            say(resources.getString(R.string.open_missing))
-        } else if (!shareFiles(context, files)) {
-            say(resources.getString(R.string.share_too_many))
-        }
-    }
-
-    BackHandler(enabled = dir != root) { viewModel.up() }
+    BackHandler { viewModel.back() }
     BackHandler(enabled = selection.isNotEmpty()) { viewModel.clearSelection() }
 
     Column(Modifier.fillMaxSize()) {
         if (selection.isEmpty()) {
             TopBar(if (dir == root) stringResource(R.string.internal_storage) else dir.name) {
+                // While a place for other files is being chosen, results would lead nowhere.
+                if (transfer == null) BarButton(R.drawable.ic_search, stringResource(R.string.search)) { viewModel.openSearch() }
                 Menu { close ->
                     MenuItem(R.string.new_folder, enabled = idle && !viewModel.volume.isLocked(dir)) { close(); dialog = Dialog.NEW_FOLDER }
-                    options?.let { FolderMenu(it, viewModel::updateOptions, { dialog = Dialog.SORT }, viewModel::openTrash, { dialog = Dialog.INFO }, close) }
+                    FavoriteItem(viewModel, dir, close)
+                    options?.let { ViewItems(it, viewModel::updateOptions, { dialog = Dialog.SORT }, close) }
+                    MenuItem(R.string.trash) { close(); viewModel.open(Screen.Trash) }
+                    MenuItem(R.string.info) { close(); dialog = Dialog.INFO }
                 }
             }
         } else {
-            val changeable = idle && selection.none(viewModel.volume::isProtected)
-            val entries = (content?.listing as? Listing.Loaded)?.entries.orEmpty().filter { it.file in selection }
-            val onlyFiles = entries.none { it.isDirectory }
-            TopBar(
-                pluralStringResource(R.plurals.selected, selection.size, selection.size),
-                navigation = { BarButton(R.drawable.ic_close, stringResource(R.string.select_end), onClick = viewModel::clearSelection) },
-            ) {
-                BarButton(R.drawable.ic_copy, stringResource(R.string.copy), changeable) { viewModel.beginTransfer(isMove = false) }
-                BarButton(R.drawable.ic_move, stringResource(R.string.move), changeable) { viewModel.beginTransfer(isMove = true) }
-                BarButton(R.drawable.ic_delete, stringResource(R.string.delete), changeable) { viewModel.deleteSelection() }
-                Menu { close ->
-                    MenuItem(R.string.rename, enabled = changeable && selection.size == 1) { close(); dialog = Dialog.RENAME }
-                    MenuItem(R.string.share, enabled = onlyFiles) { close(); share(selection.toList()) }
-                    MenuItem(R.string.open_with, enabled = onlyFiles && selection.size == 1) { close(); openWith(selection.first(), choose = true) }
-                    MenuItem(R.string.details) { close(); dialog = Dialog.DETAILS }
-                    MenuItem(R.string.select_all) { close(); viewModel.selectAll() }
-                }
-            }
+            SelectionBar(viewModel, (content?.listing as? Listing.Loaded)?.entries.orEmpty(), opener, inResults = false)
         }
         PathBar(root, dir, viewModel::open)
         // Only a folder that has been read is shown, otherwise its scroll position would be lost.
         val shown = content?.takeIf { it.dir == dir }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (shown != null) folderStates.SaveableStateProvider(dir.path) {
+            if (shown != null) states.SaveableStateProvider(dir.path) {
                 when (val listing = shown.listing) {
                     is Listing.Loaded -> if (listing.entries.isEmpty()) Hint(R.drawable.ic_folder, R.string.folder_empty) else EntryList(
                         listing.entries, shown.options.grid, "${shown.options.sort} ${shown.options.descending}",
@@ -184,12 +146,12 @@ private fun FolderScreen(viewModel: FilesViewModel, dir: File, folderStates: Sav
                             when {
                                 selection.isNotEmpty() -> viewModel.toggle(it.file)
                                 it.isDirectory -> viewModel.open(it.file)
-                                else -> openWith(it.file, choose = false)
+                                else -> opener.open(it.file)
                             }
                         },
                         // While a place for other files is being chosen, there is nothing to select.
                         onLongClick = { if (transfer == null) viewModel.toggle(it.file) },
-                        Modifier.fillMaxSize(),
+                        Modifier.fillMaxSize(), reveal = screen.reveal, onRevealed = viewModel::revealed,
                     )
                     Listing.Locked -> Hint(R.drawable.ic_lock, R.string.folder_locked)
                     Listing.Unreadable -> Hint(R.drawable.ic_lock, R.string.folder_unreadable)
@@ -202,15 +164,12 @@ private fun FolderScreen(viewModel: FilesViewModel, dir: File, folderStates: Sav
         }
     }
 
-    val selected = selection.singleOrNull()
     when (dialog) {
-        Dialog.SORT -> options?.let { SortDialog(it, viewModel::updateOptions) { dialog = null } }
+        Dialog.SORT -> options?.let { SortDialog(it.sort, it.descending, { sort, descending ->
+            viewModel.updateOptions { old -> old.copy(sort = sort, descending = descending) }
+        }) { dialog = null } }
         Dialog.INFO -> InfoDialog { dialog = null }
-        Dialog.NEW_FOLDER -> NameDialog(dir, null, idle, { if (viewModel.createFolder(it)) dialog = null }) { dialog = null }
-        Dialog.RENAME -> if (selected == null) dialog = null else {
-            NameDialog(dir, selected, idle, { if (viewModel.rename(selected, it)) dialog = null }) { dialog = null }
-        }
-        Dialog.DETAILS -> if (selection.isEmpty()) dialog = null else DetailsDialog(remember(selection) { selection.toList() }) { dialog = null }
+        Dialog.NEW_FOLDER -> NameDialog(dir, null, idle, { if (viewModel.createFolder(dir, it)) dialog = null }) { dialog = null }
         null -> Unit
     }
 }
@@ -256,7 +215,7 @@ private fun Result(viewModel: FilesViewModel, snackbar: SnackbarHostState) {
 }
 
 @Composable
-private fun TransferBar(transfer: Transfer, enabled: Boolean, onCancel: () -> Unit, onConfirm: () -> Unit) {
+fun TransferBar(transfer: Transfer, enabled: Boolean, onCancel: () -> Unit, onConfirm: () -> Unit) {
     val colors = LocalClearColors.current
     val count = transfer.sources.size
     FlowRow(
@@ -369,21 +328,20 @@ fun Menu(items: @Composable (close: () -> Unit) -> Unit) {
 }
 
 @Composable
-fun MenuItem(label: Int, checked: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) = DropdownMenuItem(
-    text = { Text(stringResource(label)) }, onClick = onClick, enabled = enabled,
+fun MenuItem(label: Int, checked: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) =
+    MenuItem(stringResource(label), checked, enabled, onClick)
+
+@Composable
+fun MenuItem(label: String, checked: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) = DropdownMenuItem(
+    text = { Text(label) }, onClick = onClick, enabled = enabled,
     trailingIcon = if (checked) ({ Icon(painterResource(R.drawable.ic_check), null) }) else null,
 )
 
 @Composable
-private fun FolderMenu(
-    options: ViewOptions, onChange: ((ViewOptions) -> ViewOptions) -> Unit, onSort: () -> Unit,
-    onTrash: () -> Unit, onInfo: () -> Unit, close: () -> Unit,
-) {
+fun ViewItems(options: ViewOptions, onChange: ((ViewOptions) -> ViewOptions) -> Unit, onSort: (() -> Unit)?, close: () -> Unit) {
     MenuItem(if (options.grid) R.string.view_list else R.string.view_grid) { close(); onChange { it.copy(grid = !it.grid) } }
-    MenuItem(R.string.sort) { close(); onSort() }
+    if (onSort != null) MenuItem(R.string.sort) { close(); onSort() }
     MenuItem(R.string.show_hidden, options.showHidden) { close(); onChange { it.copy(showHidden = !it.showHidden) } }
-    MenuItem(R.string.trash) { close(); onTrash() }
-    MenuItem(R.string.info) { close(); onInfo() }
 }
 
 /** The way from the root to [dir]; every folder on it can be tapped. */
