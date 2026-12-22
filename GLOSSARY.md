@@ -21,8 +21,18 @@ A folder the user has marked for quick access.
 _Avoid_: Bookmark, shortcut
 
 **Category** (Kategorie):
-All files of one kind, such as images or documents, regardless of the folder they are in.
+All files of one kind, such as images or documents, regardless of the folder they are in. "Downloads" on the **Start page** is a folder and "Recently changed" a selection by date; neither is a category.
 _Avoid_: Library, collection
+
+**Start page** (Startseite):
+The screen clearfiles opens with. It leads to search, categories, favorites, the internal storage and the trash.
+_Avoid_: Home, dashboard
+
+## Finding
+
+**Filter** (Filter):
+A condition on kind, size or date of change that narrows down a search. Filters show files only, no folders.
+_Avoid_: Facet, tag
 
 ## Deleting
 

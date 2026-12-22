@@ -2,10 +2,12 @@
 
 A plain file manager for Android. No ads, no account, no tracking, no internet permission.
 
-**Status:** in development. Version 1.0 is built but not released yet.
+**Status:** in development. Version 1.1 is built but not released yet.
 
 What it does:
 
+- Search the whole storage by name, kind, size and date
+- Start page with categories, recently changed files and favorite folders
 - Browse, copy, move, rename, delete and share files in internal storage
 - Trash that keeps deleted files for 30 days, and undo
 - List and grid view with thumbnails; files open in the matching app
