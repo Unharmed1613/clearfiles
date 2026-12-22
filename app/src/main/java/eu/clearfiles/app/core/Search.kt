@@ -14,8 +14,11 @@ data class Query(val text: String = "", val kind: FileKind? = null, val size: Si
     val isEmpty get() = text.isBlank() && !hasFilter
 }
 
-/** [isHidden]: the name or a folder above it, below the root, starts with a dot. */
-data class IndexedFile(val entry: Entry, val kind: FileKind, val isHidden: Boolean, val searchName: String)
+/**
+ * [isHidden]: the name or a folder above it, below the root, starts with a dot.
+ * No data class: comparing two lists of all files would take long and says nothing new.
+ */
+class IndexedFile(val entry: Entry, val kind: FileKind, val isHidden: Boolean, val searchName: String)
 
 const val RECENT_LIMIT = 200
 private const val DAY_MS = 86_400_000L

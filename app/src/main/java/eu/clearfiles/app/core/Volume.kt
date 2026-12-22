@@ -14,10 +14,12 @@ class Volume(val root: File, val trashName: String) {
     /** Folders that Android closes to every file manager. */
     fun isLocked(file: File): Boolean = lockedDirs.any { file.isSameOrInside(it) }
 
+    fun isTrash(file: File): Boolean = trashDirs.any { file.isSameOrInside(it) }
+
     /** Places that must not be moved, renamed, replaced or deleted. */
     fun isProtected(file: File): Boolean =
         root.isSameOrInside(file) || !file.isSameOrInside(root) || androidDir.isSameOrInside(file) ||
-            isLocked(file) || trashDirs.any { file.isSameOrInside(it) }
+            isLocked(file) || isTrash(file)
 }
 
 /** Compares paths, ignoring case like Android's storage does. */

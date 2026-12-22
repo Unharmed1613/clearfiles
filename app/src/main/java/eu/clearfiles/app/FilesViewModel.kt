@@ -43,6 +43,8 @@ data class TrashContent(val items: List<TrashedItem>, val bytes: Long)
 /** Files waiting for the user to choose where they go. */
 data class Transfer(val sources: List<File>, val isMove: Boolean)
 
+/** Coming back to the app within this time does not read the whole storage again. */
+private const val INDEX_MAX_AGE_MS = 60_000L
 private const val DIR = "dir"
 private const val IN_TRASH = "in_trash"
 
@@ -96,6 +98,7 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
         viewModelScope.launch {
             app.runner.finished.collect {
                 _result.value = it
+                app.scope.launch(Dispatchers.IO) { app.index.update(it.report.changed) }
                 refresh()
             }
         }
@@ -123,6 +126,7 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
     /** The app comes to the front. */
     fun resume() {
         refresh()
+        app.scope.launch(Dispatchers.IO) { app.index.refresh(INDEX_MAX_AGE_MS) }
         PurgeJob.schedule(app)
         viewModelScope.launch {
             app.runner.purgeExpired()
