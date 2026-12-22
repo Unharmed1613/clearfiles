@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="access_title">Zugriff auf deine Dateien</string>
+    <string name="access_text">clearfiles braucht Zugriff auf alle Dateien, um sie zu zeigen, zu ordnen und zu löschen. Deine Dateien bleiben auf diesem Gerät: Die App hat keinen Internetzugriff.</string>
+    <string name="access_button">Einstellungen öffnen</string>
+</resources>

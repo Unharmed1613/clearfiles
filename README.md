@@ -2,7 +2,7 @@
 
 A plain file manager for Android. No ads, no account, no tracking, no internet permission.
 
-**Status:** planning. There is no app code yet.
+**Status:** in development. There is no release yet.
 
 Planned for the first version:
 

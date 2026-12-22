@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">clearfiles</string>
+    <string name="access_title">Access to your files</string>
+    <string name="access_text">clearfiles needs access to all files to show, organize and delete them. Your files stay on this device: the app has no internet access.</string>
+    <string name="access_button">Open settings</string>
+</resources>
