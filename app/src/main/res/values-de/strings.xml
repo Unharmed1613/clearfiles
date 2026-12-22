@@ -122,10 +122,7 @@
         <item quantity="one">und %d weiteres</item>
         <item quantity="other">und %d weitere</item>
     </plurals>
-    <plurals name="share_limit">
-        <item quantity="one">Höchstens %d Datei lässt sich auf einmal teilen.</item>
-        <item quantity="other">Höchstens %d Dateien lassen sich auf einmal teilen.</item>
-    </plurals>
+    <string name="share_too_many">Das sind zu viele Dateien, um sie auf einmal zu teilen.</string>
     <plurals name="files">
         <item quantity="one">%d Datei</item>
         <item quantity="other">%d Dateien</item>

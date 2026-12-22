@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.TransactionTooLargeException
 import androidx.core.content.FileProvider
 import eu.clearfiles.app.data.FileKind
 import eu.clearfiles.app.data.kindOf
@@ -52,8 +53,14 @@ fun shareFiles(context: Context, files: List<File>): Boolean {
     // The read permission only covers addresses in the clip data.
     send.clipData = ClipData.newRawUri(null, uris.first()).apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } }
     send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    context.startActivity(Intent.createChooser(send, null))
-    return true
+    return try {
+        context.startActivity(Intent.createChooser(send, null))
+        true
+    } catch (e: RuntimeException) {
+        // Very long names can exceed the size of a request even with fewer files.
+        if (e.cause !is TransactionTooLargeException) throw e
+        false
+    }
 }
 
 private fun commonType(types: List<String>): String {

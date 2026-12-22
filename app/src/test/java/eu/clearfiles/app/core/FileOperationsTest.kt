@@ -280,6 +280,26 @@ class FileOperationsTest {
         assertEquals(before, tree())
     }
 
+    @Test fun nothingCanTakeTheNameOfATrashFolder() {
+        file("backup/.clearfiles-trash/x")
+        file("a")
+        val before = tree()
+        root.resolve(".clearfiles-trash").deleteRecursively()
+        assertEquals(listOf(FailReason.PROTECTED), move(path("backup/.clearfiles-trash"), to = root).reasons())
+        assertEquals(listOf(FailReason.PROTECTED), copy(path("backup/.clearfiles-trash"), to = root).reasons())
+        assertEquals(listOf(FailReason.PROTECTED), operations.rename(path("a"), ".clearfiles-trash-debug").reasons())
+        assertEquals(listOf(FailReason.PROTECTED), operations.createFolder(root, ".clearfiles-trash").reasons())
+        assertEquals(before, tree())
+    }
+
+    @Test fun deleteWithFullStorageReportsNoSpace() {
+        file("a")
+        volume.trashDir.writeText("in the way")
+        space = 0
+        assertEquals(listOf(FailReason.NO_SPACE), operations.delete(listOf(path("a"))).reasons())
+        assertTrue(path("a").exists())
+    }
+
     @Test fun renameChangingOnlyCaseWorks() {
         file("foto.jpg", "x")
         val report = operations.rename(path("foto.jpg"), "Foto.jpg")

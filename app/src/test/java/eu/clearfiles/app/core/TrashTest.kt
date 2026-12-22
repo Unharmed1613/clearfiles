@@ -13,6 +13,8 @@ import java.io.File
 import java.io.IOException
 import java.util.UUID
 
+private const val DAY_MS = 24L * 60 * 60 * 1000
+
 class TrashTest {
     @get:Rule val temp = TemporaryFolder()
     private lateinit var root: File
@@ -68,8 +70,56 @@ class TrashTest {
         now = start + 1
         trash.put(file("young"))
         now = start + RETENTION_MS
+        assertEquals("only marked", 0, trash.purgeExpired())
+        now += DAY_MS - 1
+        assertEquals("not a day yet", 0, trash.purgeExpired())
+        now++
         assertEquals(1, trash.purgeExpired())
         assertEquals(listOf("young"), trash.items().map { it.originalPath })
+    }
+
+    @Test fun clockSetForwardForAWhilePurgesNothing() {
+        val item = trash.put(file("a"))
+        val start = now
+        repeat(3) {
+            now = start + 2 * RETENTION_MS + it * 2 * DAY_MS
+            assertEquals(0, trash.purgeExpired())
+            now = start + it
+            assertEquals(0, trash.purgeExpired())
+        }
+        assertEquals(listOf(item), trash.items())
+    }
+
+    @Test fun markFromTheFutureStartsAgain() {
+        trash.put(file("a"))
+        now += 3 * RETENTION_MS
+        trash.purgeExpired()
+        now -= RETENTION_MS
+        assertEquals(0, trash.purgeExpired())
+        now += DAY_MS
+        assertEquals(1, trash.purgeExpired())
+    }
+
+    @Test fun restoredItemLeavesNoMarkBehind() {
+        val item = trash.put(file("a"))
+        now += RETENTION_MS
+        trash.purgeExpired()
+        assertTrue(item.content.renameTo(File(root, "a")))
+        trash.forget(item)
+        assertFalse(recordOf(item).parentFile!!.exists())
+    }
+
+    @Test fun namesThatOnlyOtherAppsCreateAreListed() {
+        val id = UUID.randomUUID().toString()
+        File(volume.trashDir, "$id/content").mkdirs()
+        File(volume.trashDir, "$id/content/a.txt").writeText("x")
+        File(volume.trashDir, "$id/info.properties").writeText("version=1\npath=Trip\\: What?/a.txt\ndeletedAt=$now")
+        assertEquals("Trip: What?/a.txt", trash.items().single().originalPath)
+    }
+
+    @Test fun putPreparesTheFolderThatPurgeNeedsOnAFullStorage() {
+        trash.put(file("a"))
+        assertTrue(File(volume.trashDir, "tmp").isDirectory)
     }
 
     @Test fun purgeExpiredKeepsItemsFromTheFuture() {

@@ -136,7 +136,7 @@ private fun FolderScreen(viewModel: FilesViewModel, dir: File, folderStates: Sav
             viewModel.refresh()
             say(resources.getString(R.string.open_missing))
         } else if (!shareFiles(context, files)) {
-            say(resources.getQuantityString(R.plurals.share_limit, MAX_SHARED_FILES, MAX_SHARED_FILES))
+            say(resources.getString(R.string.share_too_many))
         }
     }
 

@@ -121,7 +121,12 @@ class FileOperations(
         val log = Log()
         for (file in files) log.attempt(file) {
             checkSource(file)
-            log.undo += UndoStep.Restore(trash.put(file))
+            val item = try {
+                trash.put(file)
+            } catch (e: IOException) {
+                throw if (isStorageFull(e)) FailedException(FailReason.NO_SPACE) else e
+            }
+            log.undo += UndoStep.Restore(item)
             log.done++
             log.changed += file
         }
@@ -135,6 +140,7 @@ class FileOperations(
             checkSource(file)
             if (checkName(newName) != null) throw FailedException(FailReason.IO)
             val target = File(file.parentFile, newName)
+            checkNewPlace(target)
             moveOrChangeCase(file, target)
             log.undo += UndoStep.MoveBack(from = target, to = file)
             log.done++
@@ -149,6 +155,7 @@ class FileOperations(
         log.attempt(folder) {
             checkTarget(parent)
             if (checkName(name) != null) throw FailedException(FailReason.IO)
+            checkNewPlace(folder)
             if (folder.exists()) throw FailedException(FailReason.EXISTS)
             if (!folder.mkdir()) throw FailedException(FailReason.IO)
             log.done++
@@ -197,6 +204,7 @@ class FileOperations(
                 val plan = decisions.plan(source, targetDir, sources.size - index - 1)
                 try {
                     if (plan != null) {
+                        checkNewPlace(plan.target)
                         run(source, plan.target, plan.replace, log)
                         log.done++
                     } else if (!decisions.cancelled) {
@@ -318,6 +326,11 @@ class FileOperations(
     private fun checkTarget(dir: File) {
         if (!canWriteInto(dir)) throw FailedException(FailReason.PROTECTED)
         if (!dir.isDirectory) throw FailedException(FailReason.MISSING)
+    }
+
+    /** Nothing may become a trash folder or a folder of Android. */
+    private fun checkNewPlace(target: File) {
+        if (volume.isProtected(target)) throw FailedException(FailReason.PROTECTED)
     }
 
     /** The root and "Android" are protected themselves but take new files. */

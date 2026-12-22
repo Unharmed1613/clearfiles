@@ -70,17 +70,38 @@ class Trash(val volume: Volume, private val now: () -> Long = System::currentTim
         }
     }
 
-    /** Returns the number of purged items. */
+    /**
+     * Returns the number of purged items. An expired item is only marked at first and purged when it is
+     * still expired a day later: a clock that was set forward for a while must not cost any files.
+     */
     fun purgeExpired(): Int {
         val time = now()
         return records().count { item ->
+            val mark = markFile(itemDir(item.id))
             if (!item.content.exists()) {
                 forget(item)
                 false
+            } else if (item.deletedAt < EARLIEST_DELETION || time - item.deletedAt < RETENTION_MS) {
+                mark.delete()
+                false
             } else {
-                item.deletedAt >= EARLIEST_DELETION && time - item.deletedAt >= RETENTION_MS && purge(item)
+                val markedAt = readMark(mark)
+                if (markedAt == null || markedAt > time) writeMark(mark, time)
+                markedAt != null && time - markedAt >= DAY_MS && purge(item)
             }
         }
+    }
+
+    private fun readMark(mark: File): Long? = try {
+        mark.readText().toLongOrNull()
+    } catch (_: IOException) {
+        null
+    }
+
+    private fun writeMark(mark: File, time: Long) = try {
+        mark.writeText(time.toString())
+    } catch (_: IOException) {
+        // Without a mark the item simply stays.
     }
 
     fun empty(): Boolean {
@@ -94,7 +115,6 @@ class Trash(val volume: Volume, private val now: () -> Long = System::currentTim
     /** A unique path for unfinished work, not created yet. */
     fun newTempFile(): File {
         prepare()
-        makeDirs(tempDir)
         return File(tempDir, UUID.randomUUID().toString())
     }
 
@@ -110,9 +130,11 @@ class Trash(val volume: Volume, private val now: () -> Long = System::currentTim
     private fun itemDir(id: String) = File(volume.trashDir, id)
     private fun contentDir(itemDir: File) = File(itemDir, "content")
     private fun recordFile(itemDir: File) = File(itemDir, "info.properties")
+    private fun markFile(itemDir: File) = File(itemDir, "expired")
 
     private fun prepare() {
-        makeDirs(volume.trashDir)
+        // Purging needs the temporary folder, and on a full storage it could not be created anymore.
+        makeDirs(tempDir)
         // Keeps deleted pictures out of the gallery.
         File(volume.trashDir, ".nomedia").createNewFile()
     }
@@ -148,14 +170,16 @@ class Trash(val volume: Volume, private val now: () -> Long = System::currentTim
         if (properties.getProperty("version") != RECORD_VERSION) return null
         val path = properties.getProperty("path") ?: return null
         val deletedAt = properties.getProperty("deletedAt")?.toLongOrNull() ?: return null
-        // Other apps can write here: a path must not lead out of the volume.
-        if (path.split('/').any { checkName(it) != null }) return null
+        // Other apps can write here: a path must not lead out of the volume. Unusual names are fine,
+        // because other apps can create files that clearfiles itself would not name like that.
+        if (path.split('/').any { it.isEmpty() || it == "." || it == ".." || '\u0000' in it }) return null
         return TrashedItem(dir.name, File(contentDir(dir), path.substringAfterLast('/')), path, deletedAt)
     }
 
     /** Only removes empty folders and the record itself, never content. */
     private fun removeRecord(dir: File) {
         if (contentDir(dir).exists() && !contentDir(dir).delete()) return
+        markFile(dir).delete()
         recordFile(dir).delete()
         dir.delete()
     }

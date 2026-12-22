@@ -2,9 +2,9 @@
 
 A plain file manager for Android. No ads, no account, no tracking, no internet permission.
 
-**Status:** in development. There is no release yet.
+**Status:** in development. Version 1.0 is built but not released yet.
 
-Planned for the first version:
+What it does:
 
 - Browse, copy, move, rename, delete and share files in internal storage
 - Trash that keeps deleted files for 30 days, and undo
