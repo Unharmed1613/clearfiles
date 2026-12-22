@@ -12,7 +12,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
-private val Context.settings: DataStore<Preferences> by preferencesDataStore("settings")
+/** Shared by all settings: a second delegate for the same file would crash. */
+internal val Context.settings: DataStore<Preferences> by preferencesDataStore("settings")
 private val GRID = booleanPreferencesKey("grid")
 private val SORT = stringPreferencesKey("sort")
 private val DESCENDING = booleanPreferencesKey("descending")

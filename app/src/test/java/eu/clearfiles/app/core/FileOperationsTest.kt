@@ -415,4 +415,31 @@ class FileOperationsTest {
         assertEquals(1, trash.items().size)
         assertEquals("file", path("x").readText())
     }
+
+    // What moved where
+
+    @Test fun moveReportsMoved() {
+        file("a.txt")
+        assertEquals(listOf(Moved(path("a.txt"), path("to/a.txt"))), move(path("a.txt"), to = dir("to")).moved)
+    }
+
+    @Test fun renameReportsMoved() {
+        dir("a")
+        assertEquals(listOf(Moved(path("a"), path("b"))), operations.rename(path("a"), "b").moved)
+    }
+
+    @Test fun undoOfMoveReportsMovedBack() {
+        file("a.txt")
+        val report = move(path("a.txt"), to = dir("to"))
+        file("a.txt", "new")
+        assertEquals(listOf(Moved(path("to/a.txt"), path("a (1).txt"))), operations.undo(report.undo).moved)
+    }
+
+    @Test fun copyAndDeleteReportNothingMoved() {
+        file("a.txt")
+        assertEquals(emptyList<Moved>(), copy(path("a.txt"), to = dir("to")).moved)
+        val deleted = operations.delete(listOf(path("a.txt")))
+        assertEquals(emptyList<Moved>(), deleted.moved)
+        assertEquals(emptyList<Moved>(), operations.undo(deleted.undo).moved)
+    }
 }

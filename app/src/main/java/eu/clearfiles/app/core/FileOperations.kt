@@ -21,6 +21,9 @@ sealed interface UndoStep {
     data class Restore(val item: TrashedItem) : UndoStep
 }
 
+/** [from] is now [to]. */
+data class Moved(val from: File, val to: File)
+
 data class Report(
     val done: Int,
     val skipped: Int = 0,
@@ -30,6 +33,8 @@ data class Report(
     val undo: List<UndoStep> = emptyList(),
     /** Old and new paths, for the media scanner. */
     val changed: List<File> = emptyList(),
+    /** In the order done. */
+    val moved: List<Moved> = emptyList(),
 )
 
 data class Progress(val name: String, val bytesDone: Long, val bytesTotal: Long)
@@ -88,6 +93,7 @@ class FileOperations(
             replaced?.let { log.undo += UndoStep.Restore(it) }
             log.undo += UndoStep.MoveBack(from = target, to = source)
             log.changed += listOf(source, target)
+            log.moved += Moved(source, target)
         }
         return report.copy(skipped = report.skipped + staying.size)
     }
@@ -145,6 +151,7 @@ class FileOperations(
             log.undo += UndoStep.MoveBack(from = target, to = file)
             log.done++
             log.changed += listOf(file, target)
+            log.moved += Moved(file, target)
         }
         return log.report()
     }
@@ -177,7 +184,10 @@ class FileOperations(
                 makeDirs(parent)
                 val target = if (to.exists() && !differsOnlyInCase(from, to)) File(parent, freeNameIn(parent, to.name, from.isDirectory)) else to
                 moveOrChangeCase(from, target)
-                if (step is UndoStep.Restore) trash.forget(step.item)
+                when (step) {
+                    is UndoStep.Restore -> trash.forget(step.item)
+                    is UndoStep.MoveBack -> log.moved += Moved(from, target)
+                }
                 log.done++
                 log.changed += listOf(from, target).filterNot(volume::isProtected)
             }
@@ -364,6 +374,7 @@ class FileOperations(
         val failures = mutableListOf<Failure>()
         val undo = mutableListOf<UndoStep>()
         val changed = mutableListOf<File>()
+        val moved = mutableListOf<Moved>()
 
         /** [source] is what the action moves, if that is not [file] itself. */
         inline fun attempt(file: File, source: File = file, action: () -> Unit) {
@@ -382,6 +393,7 @@ class FileOperations(
             }
         }
 
-        fun report(cancelled: Boolean = false) = Report(done, skipped, failures.toList(), cancelled, undo.toList(), changed.toList())
+        fun report(cancelled: Boolean = false) =
+            Report(done, skipped, failures.toList(), cancelled, undo.toList(), changed.toList(), moved.toList())
     }
 }

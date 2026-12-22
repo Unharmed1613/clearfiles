@@ -5,8 +5,12 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import eu.clearfiles.app.core.Decision
+import eu.clearfiles.app.core.Entry
 import eu.clearfiles.app.core.Listing
+import eu.clearfiles.app.core.SortKey
 import eu.clearfiles.app.core.TrashedItem
+import eu.clearfiles.app.core.favoritePath
+import eu.clearfiles.app.core.followMoves
 import eu.clearfiles.app.core.list
 import eu.clearfiles.app.core.showLowSpaceHint
 import eu.clearfiles.app.core.sortEntries
@@ -17,6 +21,7 @@ import eu.clearfiles.app.work.Task
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -24,6 +29,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -39,6 +45,9 @@ data class FolderContent(val dir: File, val listing: Listing, val options: ViewO
 
 /** [bytes] is the size of all [items] together. */
 data class TrashContent(val items: List<TrashedItem>, val bytes: Long)
+
+/** [exists] is false while the folder is missing. */
+data class Favorite(val dir: File, val exists: Boolean)
 
 /** Files waiting for the user to choose where they go. */
 data class Transfer(val sources: List<File>, val isMove: Boolean)
@@ -61,6 +70,8 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
 
     private fun screenOf(dir: String, inTrash: Boolean) = if (inTrash) Screen.Trash else Screen.Folder(File(dir))
 
+    private val locale get() = app.resources.configuration.locales[0]
+
     /** Null until the settings have been read. */
     val options: StateFlow<ViewOptions?> = app.viewSettings.options.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
@@ -82,6 +93,13 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
     val trashSelection: StateFlow<Set<String>> = _trashSelection.asStateFlow()
     private var readingTrash: Job? = null
 
+    /** Counted up when a folder may have appeared or disappeared. */
+    private val favoritesChecked = MutableStateFlow(0)
+    val favorites: StateFlow<List<Favorite>> = combine(app.favorites.paths, favoritesChecked) { paths, _ ->
+        val entries = paths.map { Entry(File(volume.root, it), isDirectory = true, 0, 0, isLocked = false) }
+        sortEntries(entries, SortKey.NAME, descending = false, locale).map { Favorite(it.file, it.file.isDirectory) }
+    }.flowOn(Dispatchers.IO).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     /** Size of the trash if emptying it would help against a full storage, else null. */
     private val _lowSpace = MutableStateFlow<Long?>(null)
     val lowSpace: StateFlow<Long?> = _lowSpace.asStateFlow()
@@ -99,6 +117,10 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
             app.runner.finished.collect {
                 _result.value = it
                 app.scope.launch(Dispatchers.IO) { app.index.update(it.report.changed) }
+                val moved = it.report.moved
+                if (moved.isNotEmpty()) withContext(NonCancellable) {
+                    app.favorites.update { paths -> followMoves(paths, moved, volume.root) }
+                }
                 refresh()
             }
         }
@@ -121,6 +143,7 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
     fun refresh() {
         read(orParent = true)
         readTrash()
+        favoritesChecked.update { it + 1 }
     }
 
     /** The app comes to the front. */
@@ -187,6 +210,12 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
         if (start(task)) endTransfer()
     }
 
+    /** Adds or removes [dir]; places that cannot be favorites are left alone. */
+    fun toggleFavorite(dir: File) {
+        val path = favoritePath(volume, dir) ?: return
+        viewModelScope.launch { app.favorites.update { if (path in it) it - path else it + path } }
+    }
+
     fun deleteSelection() = start(Task.Delete(_selection.value.toList()))
     fun rename(file: File, newName: String) = start(Task.Rename(file, newName))
     fun createFolder(name: String) = start(Task.CreateFolder(currentDir, name))
@@ -222,7 +251,6 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
         reading?.cancel()
         reading = viewModelScope.launch {
             val options = options.filterNotNull().first()
-            val locale = app.resources.configuration.locales[0]
             val wanted = currentDir
             val result = withContext(Dispatchers.IO) {
                 var dir = wanted
