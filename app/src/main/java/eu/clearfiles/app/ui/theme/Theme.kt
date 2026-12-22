@@ -46,6 +46,7 @@ fun ClearFilesTheme(darkTheme: Boolean = isSystemInDarkTheme(), content: @Compos
         primary = c.mark, onPrimary = c.onAction, background = c.page, onBackground = c.heading,
         surface = c.raised, onSurface = c.heading, surfaceVariant = c.soft, onSurfaceVariant = c.body,
         surfaceContainer = c.raised, surfaceContainerHigh = c.raised, surfaceContainerHighest = c.soft,
+        inverseSurface = c.action, inverseOnSurface = c.onAction, inversePrimary = c.onAction,
         outline = c.mark, error = c.error,
     )
     CompositionLocalProvider(LocalClearColors provides c) {
