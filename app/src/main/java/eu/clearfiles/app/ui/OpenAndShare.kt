@@ -7,7 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.TransactionTooLargeException
 import androidx.core.content.FileProvider
-import eu.clearfiles.app.data.FileKind
+import eu.clearfiles.app.core.FileKind
 import eu.clearfiles.app.data.kindOf
 import eu.clearfiles.app.data.mimeTypeOf
 import java.io.File

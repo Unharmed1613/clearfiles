@@ -6,10 +6,11 @@ import android.os.CancellationSignal
 import android.util.LruCache
 import android.util.Size
 import eu.clearfiles.app.core.Entry
+import eu.clearfiles.app.core.FileKind
+import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlin.coroutines.resume
 
 /** Previews of images and videos, kept in memory only. */
 class Thumbnails {

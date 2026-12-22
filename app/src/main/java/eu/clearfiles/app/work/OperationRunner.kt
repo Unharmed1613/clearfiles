@@ -13,6 +13,8 @@ import eu.clearfiles.app.core.Progress
 import eu.clearfiles.app.core.Report
 import eu.clearfiles.app.core.TrashedItem
 import eu.clearfiles.app.core.UndoStep
+import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,8 +28,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.IOException
 
 sealed interface Task {
     data class Copy(val sources: List<File>, val targetDir: File) : Task

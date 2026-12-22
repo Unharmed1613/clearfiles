@@ -43,9 +43,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import eu.clearfiles.app.FilesViewModel
 import eu.clearfiles.app.R
+import eu.clearfiles.app.core.FileKind
 import eu.clearfiles.app.core.TrashedItem
 import eu.clearfiles.app.core.daysLeft
-import eu.clearfiles.app.data.FileKind
 import eu.clearfiles.app.data.kindOf
 import eu.clearfiles.app.ui.theme.LocalClearColors
 import eu.clearfiles.app.work.Task

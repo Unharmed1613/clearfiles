@@ -2,10 +2,9 @@ package eu.clearfiles.app.data
 
 import android.webkit.MimeTypeMap
 import eu.clearfiles.app.core.Entry
+import eu.clearfiles.app.core.FileKind
 import java.io.File
 import java.util.Locale
-
-enum class FileKind { FOLDER, IMAGE, VIDEO, AUDIO, DOCUMENT, ARCHIVE, APK, OTHER }
 
 private val ARCHIVES = setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz", "tgz")
 private val DOCUMENTS = setOf(

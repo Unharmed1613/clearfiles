@@ -60,10 +60,13 @@ private class Named(val entry: Entry, val name: NaturalName)
 
 /** A name cut into digits and other text, so that "2" comes before "10". */
 private class NaturalName(name: String, collator: Collator) : Comparable<NaturalName> {
-    private val parts: List<Part> = PARTS.findAll(name).map { match ->
-        val text = match.value
-        if (text[0] in '0'..'9') Part(text.trimStart('0'), null) else Part(null, collator.getCollationKey(text))
-    }.toList()
+    /** Sorting by date or size hardly ever needs the name. */
+    private val parts: List<Part> by lazy(LazyThreadSafetyMode.NONE) {
+        PARTS.findAll(name).map { match ->
+            val text = match.value
+            if (text[0] in '0'..'9') Part(text.trimStart('0'), null) else Part(null, collator.getCollationKey(text))
+        }.toList()
+    }
 
     private class Part(val digits: String?, val text: CollationKey?)
 

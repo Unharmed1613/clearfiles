@@ -54,7 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import eu.clearfiles.app.R
 import eu.clearfiles.app.core.Entry
-import eu.clearfiles.app.data.FileKind
+import eu.clearfiles.app.core.FileKind
 import eu.clearfiles.app.data.Thumbnails
 import eu.clearfiles.app.data.kindOf
 import eu.clearfiles.app.ui.theme.LocalClearColors

@@ -1,5 +1,8 @@
 package eu.clearfiles.app.core
 
+import java.io.File
+import java.io.IOException
+import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -9,9 +12,6 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import java.io.File
-import java.io.IOException
-import java.util.UUID
 
 private const val DAY_MS = 24L * 60 * 60 * 1000
 

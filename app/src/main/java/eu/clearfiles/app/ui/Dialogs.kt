@@ -56,12 +56,12 @@ import eu.clearfiles.app.core.Conflict
 import eu.clearfiles.app.core.Contents
 import eu.clearfiles.app.core.Decision
 import eu.clearfiles.app.core.FailReason
+import eu.clearfiles.app.core.FileKind
 import eu.clearfiles.app.core.NameProblem
 import eu.clearfiles.app.core.SortKey
 import eu.clearfiles.app.core.checkName
 import eu.clearfiles.app.core.countContents
 import eu.clearfiles.app.core.extensionStart
-import eu.clearfiles.app.data.FileKind
 import eu.clearfiles.app.data.ViewOptions
 import eu.clearfiles.app.data.kindOf
 import eu.clearfiles.app.ui.theme.LocalClearColors

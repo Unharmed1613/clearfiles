@@ -1,5 +1,7 @@
 package eu.clearfiles.app.core
 
+import java.io.File
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -7,8 +9,6 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import java.io.File
-import java.util.Locale
 
 class ListingTest {
     @get:Rule val temp = TemporaryFolder()

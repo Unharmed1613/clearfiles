@@ -8,10 +8,10 @@ import android.content.ComponentName
 import android.content.Context
 import eu.clearfiles.app.ClearFilesApp
 import eu.clearfiles.app.ui.hasFileAccess
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import java.util.concurrent.TimeUnit
 
 /** Removes expired items from the trash once a day, also when the app is not opened. */
 class PurgeJob : JobService() {
