@@ -100,7 +100,7 @@ class FileOperations(
 
     suspend fun restore(items: List<TrashedItem>, resolver: ConflictResolver): Report {
         val log = Log()
-        val decisions = Decisions(resolver)
+        val decisions = Decisions(resolver, items.map { it.content })
         for ((index, item) in items.withIndex()) {
             val original = File(volume.root, item.originalPath)
             log.attempt(original, item.content) {
@@ -108,7 +108,7 @@ class FileOperations(
                 if (volume.isProtected(original)) throw FailedException(FailReason.PROTECTED)
                 val parent = original.parentFile!!
                 makeDirs(parent)
-                val plan = decisions.plan(item.content, parent, items.size - index - 1)
+                val plan = decisions.plan(item.content, parent, index)
                 if (plan != null) {
                     place(item.content, plan.target, plan.replace)
                     trash.forget(item)
@@ -202,7 +202,7 @@ class FileOperations(
         run: (source: File, target: File, occupant: File?, log: Log) -> Unit,
     ): Report {
         val log = Log()
-        val decisions = Decisions(resolver)
+        val decisions = Decisions(resolver, sources)
         var cancelled = false
         for ((index, source) in sources.withIndex()) {
             if (isCancelled()) cancelled = true
@@ -211,7 +211,7 @@ class FileOperations(
                 checkSource(source)
                 checkTarget(targetDir)
                 if (targetDir.isSameOrInside(source)) throw FailedException(FailReason.INTO_ITSELF)
-                val plan = decisions.plan(source, targetDir, sources.size - index - 1)
+                val plan = decisions.plan(source, targetDir, index)
                 try {
                     if (plan != null) {
                         checkNewPlace(plan.target)
@@ -232,24 +232,35 @@ class FileOperations(
 
     private class Plan(val target: File, val replace: File?)
 
-    private inner class Decisions(private val resolver: ConflictResolver) {
+    private inner class Decisions(private val resolver: ConflictResolver, private val sources: List<File>) {
         private var forAll: Choice? = null
+
+        /** Where this run has put something. */
+        private val placed = HashSet<String>()
         var cancelled = false
             private set
 
-        /** Null if the source is skipped or everything is cancelled. */
-        suspend fun plan(source: File, targetDir: File, remaining: Int): Plan? {
+        /** For the source at [index]. Null if it is skipped or everything is cancelled. */
+        suspend fun plan(source: File, targetDir: File, index: Int): Plan? =
+            choose(source, targetDir, index)?.also { placed += it.target.pathKey() }
+
+        private suspend fun choose(source: File, targetDir: File, index: Int): Plan? {
             val occupant = occupant(targetDir, source.name) ?: return Plan(File(targetDir, source.name), null)
             val keepBoth = { Plan(File(targetDir, freeNameIn(targetDir, source.name, source.isDirectory)), null) }
             if (source.isIn(targetDir)) return keepBoth()
-            val choice = forAll ?: resolver.decide(Conflict(source, occupant, remaining)).let { decision ->
+            val choice = forAll ?: resolver.decide(Conflict(source, occupant, sources.size - index - 1)).let { decision ->
                 if (decision.forAll) forAll = decision.choice
                 decision.choice
             }
             return when (choice) {
                 Choice.KEEP_BOTH -> keepBoth()
                 Choice.REPLACE -> {
-                    if (source.isSameOrInside(occupant)) throw FailedException(FailReason.INTO_ITSELF)
+                    // "For all" was meant for what was there before, not for files of the same selection.
+                    if (forAll != null && occupant.pathKey() in placed) return keepBoth()
+                    val toCome = sources.subList(index, sources.size)
+                    if (occupant.isDirectory && toCome.any { it.isSameOrInside(occupant) } || source.isSameOrInside(occupant)) {
+                        throw FailedException(FailReason.INTO_ITSELF)
+                    }
                     if (volume.isProtected(occupant)) throw FailedException(FailReason.PROTECTED)
                     Plan(File(targetDir, source.name), occupant)
                 }

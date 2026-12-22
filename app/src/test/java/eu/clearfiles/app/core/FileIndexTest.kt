@@ -1,9 +1,13 @@
 package eu.clearfiles.app.core
 
+import java.io.File
+import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -13,9 +17,6 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import java.io.File
-import java.nio.file.Files
-import java.util.concurrent.CountDownLatch
 
 class FileIndexTest {
     @get:Rule val temp = TemporaryFolder()
@@ -193,5 +194,26 @@ class FileIndexTest {
     @Test fun updateBeforeFirstScanDoesNothing() {
         update(file("a"))
         assertNull(index.files.value)
+    }
+
+    @Test fun updateDuringScanShowsAtOnce() {
+        listOf("a", "b").forEach(::file)
+        refresh()
+        val reached = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        onFile = { reached.countDown(); release.await() }
+        runBlocking {
+            val scan = launch(Dispatchers.IO) { index.refresh() }
+            reached.await()
+            path("a").delete()
+            val update = launch(Dispatchers.IO) { index.update(listOf(path("a"))) }
+            val inTime = withTimeoutOrNull(5_000) { update.join() } != null
+            val during = paths()
+            release.countDown()
+            scan.join()
+            assertEquals(true, inTime)
+            assertEquals(listOf("b"), during)
+        }
+        assertEquals(listOf("b"), paths())
     }
 }

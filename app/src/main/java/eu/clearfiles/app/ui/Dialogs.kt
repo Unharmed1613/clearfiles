@@ -62,6 +62,7 @@ import eu.clearfiles.app.core.SortKey
 import eu.clearfiles.app.core.checkName
 import eu.clearfiles.app.core.countContents
 import eu.clearfiles.app.core.extensionStart
+import eu.clearfiles.app.core.withoutNested
 import eu.clearfiles.app.data.kindOf
 import eu.clearfiles.app.ui.theme.LocalClearColors
 import eu.clearfiles.app.work.Finished
@@ -208,7 +209,7 @@ fun DetailsDialog(files: List<File>, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val single = files.singleOrNull()
     val contents by produceState<Contents?>(null, files) {
-        value = withContext(Dispatchers.IO) { countContents(files) { isActive } }
+        value = withContext(Dispatchers.IO) { countContents(withoutNested(files)) { isActive } }
     }
     AlertDialog(
         onDismissRequest = onDismiss,

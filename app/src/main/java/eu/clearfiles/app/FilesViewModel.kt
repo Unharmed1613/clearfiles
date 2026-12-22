@@ -149,8 +149,9 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
                 _result.value = it
                 app.scope.launch(Dispatchers.IO) { app.index.update(it.report.changed) }
                 val moved = it.report.moved
-                if (moved.isNotEmpty()) withContext(NonCancellable) {
-                    app.favorites.update { paths -> followMoves(paths, moved, volume.root) }
+                if (moved.isNotEmpty()) {
+                    _transfer.update { waiting -> waiting?.copy(sources = followMoves(waiting.sources, moved)) }
+                    withContext(NonCancellable) { app.favorites.update { paths -> followMoves(paths, moved, volume.root) } }
                 }
                 refresh()
             }
@@ -170,14 +171,18 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
         val before = _results.value?.screen
         if (screen is Screen.Search && before is Screen.Search && screen.query.text != before.query.text) delay(TYPING_MS)
         val now = System.currentTimeMillis()
-        fun sorted(query: Query) =
-            sortEntries(search(files.orEmpty(), query, options.showHidden, now), options.resultSort, options.resultDescending, locale)
+        val context = currentCoroutineContext()
+        fun sorted(query: Query): List<Entry> {
+            val found = search(files.orEmpty(), query, options.showHidden, now)
+            context.ensureActive()
+            return sortEntries(found, options.resultSort, options.resultDescending, locale)
+        }
         val entries = when (screen) {
             is Screen.Search -> sorted(screen.query)
             is Screen.Category -> sorted(Query(kind = screen.kind))
             else -> recent(files.orEmpty(), options.showHidden, now)
         }
-        currentCoroutineContext().ensureActive()
+        context.ensureActive()
         _results.value = Results(screen, entries, isComplete = files != null)
         if (_selection.value.isEmpty()) return
         val existing = entries.mapTo(HashSet()) { it.file }
@@ -195,8 +200,9 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
         open(Screen.Search(Query(kind = kind)))
     }
 
-    fun setQuery(query: Query) {
-        if (_stack.value.top is Screen.Search) show(_stack.value.replaceTop(Screen.Search(query)))
+    fun updateQuery(change: (Query) -> Query) {
+        val top = _stack.value.top
+        if (top is Screen.Search) show(_stack.value.replaceTop(Screen.Search(change(top.query))))
     }
 
     /** Opens the folder of [file] and scrolls to it. */
@@ -275,9 +281,19 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
     }
 
     /** Takes the selection along to another folder. */
-    fun beginTransfer(isMove: Boolean) {
-        _transfer.value = Transfer(withoutNested(_selection.value.toList()), isMove)
+    fun beginTransfer(isMove: Boolean) = withSelection {
+        _transfer.value = Transfer(it, isMove)
         go(_stack.value.forTransfer(Screen.Home))
+    }
+
+    /** Runs [action] with the selected files, without those that lie in a selected folder. */
+    private fun withSelection(action: (List<File>) -> Unit) {
+        val selected = _selection.value
+        viewModelScope.launch {
+            val files = withContext(Dispatchers.Default) { withoutNested(selected.toList()) }
+            // A second tap must not run it twice.
+            if (files.isNotEmpty() && _selection.value === selected) action(files)
+        }
     }
 
     fun endTransfer() {
@@ -297,7 +313,7 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
         viewModelScope.launch { app.favorites.update { if (path in it) it - path else it + path } }
     }
 
-    fun deleteSelection() = start(Task.Delete(withoutNested(_selection.value.toList())))
+    fun deleteSelection() = withSelection { start(Task.Delete(it)) }
     fun rename(file: File, newName: String) = start(Task.Rename(file, newName))
     fun createFolder(parent: File, name: String) = start(Task.CreateFolder(parent, name))
 

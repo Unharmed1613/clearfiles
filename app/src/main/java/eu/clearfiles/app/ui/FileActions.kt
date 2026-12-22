@@ -19,7 +19,6 @@ import eu.clearfiles.app.FilesViewModel
 import eu.clearfiles.app.R
 import eu.clearfiles.app.core.Entry
 import eu.clearfiles.app.core.favoritePath
-import eu.clearfiles.app.core.withoutNested
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -43,6 +42,7 @@ class FileOpener(
     }
 
     fun share(files: List<File>) {
+        if (files.size > MAX_SHARED_FILES) return say(R.string.share_too_many)
         val missing = files.filterNot { it.exists() }
         if (missing.isNotEmpty()) {
             viewModel.missing(missing)
@@ -102,8 +102,7 @@ fun SelectionBar(viewModel: FilesViewModel, entries: List<Entry>, opener: FileOp
         SelectionDialog.RENAME -> if (selected == null) dialog = null else {
             NameDialog(selected.parentFile!!, selected, idle, { if (viewModel.rename(selected, it)) dialog = null }) { dialog = null }
         }
-        // What lies in a selected folder must not be counted twice.
-        SelectionDialog.DETAILS -> DetailsDialog(remember(selection) { withoutNested(selection.toList()) }) { dialog = null }
+        SelectionDialog.DETAILS -> DetailsDialog(remember(selection) { selection.toList() }) { dialog = null }
         null -> Unit
     }
 }

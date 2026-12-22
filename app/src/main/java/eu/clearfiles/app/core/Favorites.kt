@@ -17,3 +17,10 @@ fun followMoves(favorites: Set<String>, moved: List<Moved>, root: File): Set<Str
             if (path.equals(from, ignoreCase = true) || path.startsWith("$from/", ignoreCase = true)) to + path.substring(from.length) else path
         }
     }
+
+/** [files] where they are after folders have [moved]. */
+fun followMoves(files: List<File>, moved: List<Moved>): List<File> = files.map { file ->
+    moved.fold(file) { path, move ->
+        if (path.isSameOrInside(move.from)) File(move.to.path + path.path.substring(move.from.path.length)) else path
+    }
+}

@@ -58,7 +58,10 @@ private fun isInFuture(entry: Entry, now: Long) = entry.modified > now + DAY_MS
 /** Drops what lies in another listed folder, because an action on the folder includes it. */
 fun withoutNested(files: List<File>): List<File> {
     val paths = files.mapTo(HashSet()) { it.pathKey() }
-    return files.filter { file -> generateSequence(file.parentFile) { it.parentFile }.none { it.pathKey() in paths } }
+    // Many files share few folders, so each folder is only looked at once.
+    val known = HashMap<File, Boolean>()
+    fun isListed(dir: File?): Boolean = dir != null && known.getOrPut(dir) { dir.pathKey() in paths || isListed(dir.parentFile) }
+    return files.filterNot { isListed(it.parentFile) }
 }
 
 /** Android's storage ignores case, so paths are compared without it. */

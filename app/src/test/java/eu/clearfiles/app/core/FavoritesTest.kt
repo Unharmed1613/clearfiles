@@ -31,4 +31,9 @@ class FavoritesTest {
     @Test fun movesInARowAreAllApplied() = assertEquals(setOf("c/x"), follow(setOf("a/x"), moved("a", "b"), moved("b", "c")))
 
     @Test fun otherMovesChangeNothing() = assertEquals(setOf("a", "b/c"), follow(setOf("a", "b/c"), moved("x", "y"), moved("b/c.txt", "z")))
+
+    @Test fun filesFollowMovedFolders() = assertEquals(
+        listOf(File(root, "c/a/x"), File(root, "ab")),
+        followMoves(listOf(File(root, "a/x"), File(root, "ab")), listOf(moved("a", "c/a"))),
+    )
 }

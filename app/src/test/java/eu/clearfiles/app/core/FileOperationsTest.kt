@@ -442,4 +442,28 @@ class FileOperationsTest {
         assertEquals(emptyList<Moved>(), deleted.moved)
         assertEquals(emptyList<Moved>(), operations.undo(deleted.undo).moved)
     }
+
+    // Sources from several folders, as search results give them
+
+    @Test fun replaceForAllKeepsFilesOfTheSameSelection() {
+        for (copy in listOf(true, false)) {
+            file("a/x.jpg", "a")
+            file("b/x.jpg", "b")
+            path("c").deleteRecursively()
+            file("c/x.jpg", "old")
+            val report = transfer(copy, path("a/x.jpg"), path("b/x.jpg"), to = path("c"), resolver = always(Choice.REPLACE, forAll = true))
+            assertDone(2, report)
+            assertEquals("a", path("c/x.jpg").readText())
+            assertEquals("b", path("c/x (1).jpg").readText())
+        }
+    }
+
+    @Test fun replaceOfFolderWithASourceStillToComeFails() {
+        file("a/docs/new.txt")
+        file("c/docs/x.txt", "x")
+        val report = move(path("a/docs"), path("c/docs/x.txt"), to = path("c"), resolver = always(Choice.REPLACE))
+        assertEquals(listOf(FailReason.INTO_ITSELF), report.reasons())
+        assertEquals("x", path("c/x.txt").readText())
+        assertTrue(path("a/docs/new.txt").exists())
+    }
 }

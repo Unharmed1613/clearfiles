@@ -94,7 +94,7 @@ fun ResultsScreen(viewModel: FilesViewModel, screen: Screen, stateKey: String, s
                 menu()
             }
         }
-        if (query != null) Filters(query, enabled = selection.isEmpty(), viewModel::setQuery)
+        if (query != null) Filters(query, enabled = selection.isEmpty(), viewModel::updateQuery)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             val view = options
             when {
@@ -133,8 +133,9 @@ private fun SearchBar(viewModel: FilesViewModel, query: Query, menu: @Composable
     val focus = remember { FocusRequester() }
     var value by remember { mutableStateOf(TextFieldValue(query.text, TextRange(query.text.length))) }
     fun change(new: TextFieldValue) {
+        val changed = new.text != value.text
         value = new
-        if (new.text != query.text) viewModel.setQuery(query.copy(text = new.text))
+        if (changed) viewModel.updateQuery { it.copy(text = new.text) }
     }
     LaunchedEffect(Unit) {
         if (viewModel.focusSearch) focus.requestFocus()
@@ -163,16 +164,16 @@ private fun SearchBar(viewModel: FilesViewModel, query: Query, menu: @Composable
 }
 
 @Composable
-private fun Filters(query: Query, enabled: Boolean, onChange: (Query) -> Unit) = Row(
+private fun Filters(query: Query, enabled: Boolean, onChange: ((Query) -> Query) -> Unit) = Row(
     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp),
 ) {
-    Filter(R.string.filter_kind, query.kind, FILTER_KINDS, { stringResource(it.label()) }, enabled) { onChange(query.copy(kind = it)) }
+    Filter(R.string.filter_kind, query.kind, FILTER_KINDS, { stringResource(it.label()) }, enabled) { kind -> onChange { it.copy(kind = kind) } }
     Filter(
         R.string.detail_size, query.size, SizeFilter.entries, { stringResource(R.string.filter_size, sizeLabel(it)) }, enabled,
-    ) { onChange(query.copy(size = it)) }
+    ) { size -> onChange { it.copy(size = size) } }
     Filter(
         R.string.filter_changed, query.age, AgeFilter.entries, { pluralStringResource(R.plurals.filter_days, it.days, it.days) }, enabled,
-    ) { onChange(query.copy(age = it)) }
+    ) { age -> onChange { it.copy(age = age) } }
 }
 
 /** Shows the [chosen] value, or the [name] of the filter while it is off. */
