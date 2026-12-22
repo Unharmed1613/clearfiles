@@ -180,4 +180,18 @@ class TrashTest {
         assertFalse(part.exists())
         assertEquals(listOf(item), trash.items())
     }
+
+    @Test fun lowSpaceHintOnlyWhenEmptyingHelps() {
+        assertTrue(showLowSpaceHint(999_999_999, 1, false))
+        assertFalse(showLowSpaceHint(1_000_000_000, 1, false))
+        assertFalse(showLowSpaceHint(0, 0, false))
+        assertFalse(showLowSpaceHint(0, 1, true))
+    }
+
+    @Test fun daysLeftCountsStartedDays() {
+        assertEquals(30, daysLeft(now, now))
+        assertEquals(1, daysLeft(now - RETENTION_MS + 1, now))
+        assertEquals(30, daysLeft(now + 1_000, now))
+        assertEquals(0, daysLeft(now - 2 * RETENTION_MS, now))
+    }
 }

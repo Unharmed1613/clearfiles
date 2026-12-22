@@ -3,4 +3,155 @@
     <string name="access_title">Zugriff auf deine Dateien</string>
     <string name="access_text">clearfiles braucht Zugriff auf alle Dateien, um sie zu zeigen, zu ordnen und zu löschen. Deine Dateien bleiben auf diesem Gerät: Die App hat keinen Internetzugriff.</string>
     <string name="access_button">Einstellungen öffnen</string>
+    <string name="menu">Menü</string>
+    <string name="back">Zurück</string>
+    <string name="internal_storage">Interner Speicher</string>
+    <string name="view_list">Als Liste zeigen</string>
+    <string name="view_grid">Als Raster zeigen</string>
+    <string name="sort">Sortieren</string>
+    <string name="sort_name">Name</string>
+    <string name="sort_date">Datum</string>
+    <string name="sort_size">Größe</string>
+    <string name="sort_type">Art</string>
+    <string name="sort_ascending">Aufsteigend</string>
+    <string name="sort_descending">Absteigend</string>
+    <string name="show_hidden">Versteckte Dateien zeigen</string>
+    <string name="info">Info</string>
+    <string name="info_text">Version %1$s\n\n© 2026 Timo Genzen. Alle Rechte vorbehalten.\n\nDer Quellcode ist unter github.com/Unharmed1613/clearfiles öffentlich und darf angesehen und geprüft werden. Jede andere Nutzung des Codes braucht eine schriftliche Erlaubnis.\n\nclearfiles enthält Bibliotheken von AndroidX und Kotlin unter der Apache-Lizenz 2.0.\n\nKeine Werbung, kein Konto, kein Internetzugriff. Deine Dateien bleiben auf diesem Gerät.</string>
+    <string name="close">Schließen</string>
+    <string name="cancel">Abbrechen</string>
+    <string name="folder_empty">Dieser Ordner ist leer</string>
+    <string name="folder_locked">Android sperrt diesen Ordner für alle Dateimanager.</string>
+    <string name="folder_unreadable">Dieser Ordner lässt sich nicht lesen.</string>
+    <string name="folder_missing">Diesen Ordner gibt es nicht mehr.</string>
+    <string name="entry_locked">Von Android gesperrt</string>
+    <string name="kind_folder">Ordner</string>
+    <string name="kind_image">Bild</string>
+    <string name="kind_video">Video</string>
+    <string name="kind_audio">Audio</string>
+    <string name="kind_document">Dokument</string>
+    <string name="kind_archive">Archiv</string>
+    <string name="kind_apk">App-Paket (APK)</string>
+    <string name="kind_other">Datei</string>
+    <string name="open_with">Öffnen mit</string>
+    <string name="share">Teilen</string>
+    <string name="open_no_app">Keine installierte App kann diese Datei öffnen.</string>
+    <string name="open_apk">clearfiles installiert keine Apps.</string>
+    <string name="open_missing">Diese Datei gibt es nicht mehr.</string>
+    <string name="copy_channel">Dateien kopieren</string>
+    <string name="copy_running">Dateien werden kopiert</string>
+    <string name="working">Wird ausgeführt …</string>
+    <string name="progress_bytes">%1$s von %2$s</string>
+    <string name="select_all">Alle auswählen</string>
+    <string name="select_end">Auswahl beenden</string>
+    <string name="copy">Kopieren</string>
+    <string name="move">Verschieben</string>
+    <string name="rename">Umbenennen</string>
+    <string name="delete">Löschen</string>
+    <string name="details">Details</string>
+    <string name="copy_here">Hierher kopieren</string>
+    <string name="move_here">Hierher verschieben</string>
+    <string name="new_folder">Neuer Ordner</string>
+    <string name="create">Anlegen</string>
+    <string name="name">Name</string>
+    <string name="name_reserved">Dieser Name ist nicht möglich.</string>
+    <string name="name_invalid">Nicht erlaubt: \" * / : &lt; &gt; \? \\ |</string>
+    <string name="name_too_long">Dieser Name ist zu lang.</string>
+    <string name="name_taken">Diesen Namen gibt es hier schon.</string>
+    <string name="conflict_title">Gleicher Name</string>
+    <string name="conflict_text">„%1$s“ gibt es am Ziel schon.</string>
+    <string name="conflict_existing">Vorhanden: %1$s</string>
+    <string name="conflict_new">Neu: %1$s</string>
+    <string name="conflict_keep_both">Beide behalten</string>
+    <string name="conflict_replace">Ersetzen</string>
+    <string name="conflict_skip">Überspringen</string>
+    <string name="conflict_replace_file">Die vorhandene Datei kommt in den Papierkorb.</string>
+    <string name="conflict_replace_folder">Der ganze vorhandene Ordner kommt in den Papierkorb. Die Inhalte werden nicht zusammengeführt.</string>
+    <string name="conflict_for_all">Für alle weiteren</string>
+    <string name="continue_action">Weiter</string>
+    <string name="undo">Rückgängig</string>
+    <string name="result_renamed">Umbenannt</string>
+    <string name="result_undone">Rückgängig gemacht</string>
+    <string name="result_cancelled">Abgebrochen</string>
+    <string name="fail_missing">Nicht mehr vorhanden</string>
+    <string name="fail_protected">Von Android oder clearfiles geschützt</string>
+    <string name="fail_into_itself">Ein Ordner kann nicht in sich selbst liegen oder den Ordner ersetzen, in dem er liegt</string>
+    <string name="fail_exists">Name schon vorhanden</string>
+    <string name="fail_no_space">Zu wenig freier Speicher</string>
+    <string name="fail_io">Ließ sich nicht lesen oder schreiben</string>
+    <string name="detail_kind">Art</string>
+    <string name="detail_size">Größe</string>
+    <string name="detail_date">Geändert</string>
+    <string name="detail_path">Pfad</string>
+    <string name="detail_content">Inhalt</string>
+    <string name="detail_counting">Wird gezählt …</string>
+    <string name="list_pair">%1$s, %2$s</string>
+    <plurals name="selected">
+        <item quantity="one">%d ausgewählt</item>
+        <item quantity="other">%d ausgewählt</item>
+    </plurals>
+    <plurals name="result_copied">
+        <item quantity="one">%d Element kopiert</item>
+        <item quantity="other">%d Elemente kopiert</item>
+    </plurals>
+    <plurals name="result_moved">
+        <item quantity="one">%d Element verschoben</item>
+        <item quantity="other">%d Elemente verschoben</item>
+    </plurals>
+    <plurals name="result_deleted">
+        <item quantity="one">%d Element in den Papierkorb gelegt</item>
+        <item quantity="other">%d Elemente in den Papierkorb gelegt</item>
+    </plurals>
+    <plurals name="result_restored">
+        <item quantity="one">%d Element wiederhergestellt</item>
+        <item quantity="other">%d Elemente wiederhergestellt</item>
+    </plurals>
+    <plurals name="result_purged">
+        <item quantity="one">%d Element endgültig gelöscht</item>
+        <item quantity="other">%d Elemente endgültig gelöscht</item>
+    </plurals>
+    <plurals name="result_skipped">
+        <item quantity="one">%d übersprungen</item>
+        <item quantity="other">%d übersprungen</item>
+    </plurals>
+    <plurals name="result_failed">
+        <item quantity="one">%d Element fehlgeschlagen</item>
+        <item quantity="other">%d Elemente fehlgeschlagen</item>
+    </plurals>
+    <plurals name="more">
+        <item quantity="one">und %d weiteres</item>
+        <item quantity="other">und %d weitere</item>
+    </plurals>
+    <plurals name="share_limit">
+        <item quantity="one">Höchstens %d Datei lässt sich auf einmal teilen.</item>
+        <item quantity="other">Höchstens %d Dateien lassen sich auf einmal teilen.</item>
+    </plurals>
+    <plurals name="files">
+        <item quantity="one">%d Datei</item>
+        <item quantity="other">%d Dateien</item>
+    </plurals>
+    <plurals name="folders">
+        <item quantity="one">%d Ordner</item>
+        <item quantity="other">%d Ordner</item>
+    </plurals>
+    <string name="trash">Papierkorb</string>
+    <string name="trash_empty_action">Leeren</string>
+    <string name="trash_empty_title">Papierkorb leeren?</string>
+    <string name="trash_is_empty">Der Papierkorb ist leer</string>
+    <string name="trash_summary">Insgesamt %1$s. Nach 30 Tagen werden Elemente endgültig gelöscht.</string>
+    <string name="restore">Wiederherstellen</string>
+    <string name="restore_question">An den ursprünglichen Platz zurücklegen?</string>
+    <string name="purge">Endgültig löschen</string>
+    <string name="purge_text">Das lässt sich nicht rückgängig machen.</string>
+    <string name="trash_takes">Der Papierkorb belegt %1$s.</string>
+    <string name="low_space">Der Speicher ist fast voll. Der Papierkorb belegt %1$s.</string>
+    <string name="dismiss">Ausblenden</string>
+    <plurals name="purge_title">
+        <item quantity="one">%d Element endgültig löschen?</item>
+        <item quantity="other">%d Elemente endgültig löschen?</item>
+    </plurals>
+    <plurals name="days_left">
+        <item quantity="one">noch %d Tag</item>
+        <item quantity="other">noch %d Tage</item>
+    </plurals>
 </resources>

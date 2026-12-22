@@ -58,6 +58,14 @@ class ListingTest {
         assertFalse(entry.isDirectory)
     }
 
+    @Test fun contentsAreCountedWithSubfolders() {
+        File(root, "a/b").mkdirs()
+        File(root, "a/b/x").writeText("123")
+        File(root, "y").writeText("4")
+        assertEquals(Contents(files = 2, folders = 2, bytes = 4), countContents(listOf(File(root, "a"), File(root, "y"))) { true })
+        assertEquals(Contents(0, 0, 0), countContents(listOf(root)) { false })
+    }
+
     private fun entry(name: String, size: Long = 0, modified: Long = 0, dir: Boolean = false) =
         Entry(File("/x/$name"), dir, size, modified, false)
 

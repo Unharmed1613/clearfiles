@@ -185,3 +185,14 @@ private fun deleteTree(file: File): Boolean = try {
 } catch (_: IOException) {
     false
 }
+
+private const val LOW_SPACE_BYTES = 1_000_000_000L
+private const val DAY_MS = 24L * 60 * 60 * 1000
+
+/** Emptying the trash is only suggested when that would free something. */
+fun showLowSpaceHint(freeBytes: Long, trashBytes: Long, dismissed: Boolean): Boolean =
+    freeBytes < LOW_SPACE_BYTES && trashBytes > 0 && !dismissed
+
+/** Days until an item is purged; a started day counts. */
+fun daysLeft(deletedAt: Long, now: Long): Int =
+    ((RETENTION_MS - (now - deletedAt).coerceIn(0, RETENTION_MS) + DAY_MS - 1) / DAY_MS).toInt()

@@ -85,3 +85,21 @@ private class NaturalName(name: String, collator: Collator) : Comparable<Natural
         val PARTS = Regex("[0-9]+|[^0-9]+")
     }
 }
+
+data class Contents(val files: Int, val folders: Int, val bytes: Long)
+
+/** Counts what is in [files], the folders in it included; stops when [isActive] turns false. */
+fun countContents(files: Collection<File>, isActive: () -> Boolean): Contents {
+    var fileCount = 0
+    var folderCount = 0
+    var bytes = 0L
+    for (file in files.asSequence().flatMap { it.walk() }.takeWhile { isActive() }) {
+        if (file.isDirectory) {
+            folderCount++
+        } else {
+            fileCount++
+            bytes += file.length()
+        }
+    }
+    return Contents(fileCount, folderCount, bytes)
+}

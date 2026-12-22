@@ -4,4 +4,155 @@
     <string name="access_title">Access to your files</string>
     <string name="access_text">clearfiles needs access to all files to show, organize and delete them. Your files stay on this device: the app has no internet access.</string>
     <string name="access_button">Open settings</string>
+    <string name="menu">Menu</string>
+    <string name="back">Back</string>
+    <string name="internal_storage">Internal storage</string>
+    <string name="view_list">Show as list</string>
+    <string name="view_grid">Show as grid</string>
+    <string name="sort">Sort</string>
+    <string name="sort_name">Name</string>
+    <string name="sort_date">Date</string>
+    <string name="sort_size">Size</string>
+    <string name="sort_type">Type</string>
+    <string name="sort_ascending">Ascending</string>
+    <string name="sort_descending">Descending</string>
+    <string name="show_hidden">Show hidden files</string>
+    <string name="info">Info</string>
+    <string name="info_text">Version %1$s\n\n© 2026 Timo Genzen. All rights reserved.\n\nThe source code is public to read and review at github.com/Unharmed1613/clearfiles. Any other use of the code requires written permission.\n\nclearfiles contains AndroidX and Kotlin libraries, licensed under the Apache License 2.0.\n\nNo ads, no account, no internet access. Your files stay on this device.</string>
+    <string name="close">Close</string>
+    <string name="cancel">Cancel</string>
+    <string name="folder_empty">This folder is empty</string>
+    <string name="folder_locked">Android locks this folder for every file manager.</string>
+    <string name="folder_unreadable">This folder can\'t be read.</string>
+    <string name="folder_missing">This folder no longer exists.</string>
+    <string name="entry_locked">Locked by Android</string>
+    <string name="kind_folder">Folder</string>
+    <string name="kind_image">Image</string>
+    <string name="kind_video">Video</string>
+    <string name="kind_audio">Audio</string>
+    <string name="kind_document">Document</string>
+    <string name="kind_archive">Archive</string>
+    <string name="kind_apk">App package (APK)</string>
+    <string name="kind_other">File</string>
+    <string name="open_with">Open with</string>
+    <string name="share">Share</string>
+    <string name="open_no_app">No installed app can open this file.</string>
+    <string name="open_apk">clearfiles does not install apps.</string>
+    <string name="open_missing">This file no longer exists.</string>
+    <string name="copy_channel">Copying files</string>
+    <string name="copy_running">Copying files</string>
+    <string name="working">Working…</string>
+    <string name="progress_bytes">%1$s of %2$s</string>
+    <string name="select_all">Select all</string>
+    <string name="select_end">End selection</string>
+    <string name="copy">Copy</string>
+    <string name="move">Move</string>
+    <string name="rename">Rename</string>
+    <string name="delete">Delete</string>
+    <string name="details">Details</string>
+    <string name="copy_here">Copy here</string>
+    <string name="move_here">Move here</string>
+    <string name="new_folder">New folder</string>
+    <string name="create">Create</string>
+    <string name="name">Name</string>
+    <string name="name_reserved">This name is not possible.</string>
+    <string name="name_invalid">Not allowed: \" * / : &lt; &gt; \? \\ |</string>
+    <string name="name_too_long">This name is too long.</string>
+    <string name="name_taken">This name already exists here.</string>
+    <string name="conflict_title">Name already exists</string>
+    <string name="conflict_text">“%1$s” already exists at the destination.</string>
+    <string name="conflict_existing">Existing: %1$s</string>
+    <string name="conflict_new">New: %1$s</string>
+    <string name="conflict_keep_both">Keep both</string>
+    <string name="conflict_replace">Replace</string>
+    <string name="conflict_skip">Skip</string>
+    <string name="conflict_replace_file">The existing file goes to the trash.</string>
+    <string name="conflict_replace_folder">The whole existing folder goes to the trash. The contents are not merged.</string>
+    <string name="conflict_for_all">For all others</string>
+    <string name="continue_action">Continue</string>
+    <string name="undo">Undo</string>
+    <string name="result_renamed">Renamed</string>
+    <string name="result_undone">Undone</string>
+    <string name="result_cancelled">Cancelled</string>
+    <string name="fail_missing">No longer exists</string>
+    <string name="fail_protected">Protected by Android or clearfiles</string>
+    <string name="fail_into_itself">A folder can\'t go into itself or replace the folder it is in</string>
+    <string name="fail_exists">Name already exists</string>
+    <string name="fail_no_space">Not enough free space</string>
+    <string name="fail_io">Could not be read or written</string>
+    <string name="detail_kind">Type</string>
+    <string name="detail_size">Size</string>
+    <string name="detail_date">Modified</string>
+    <string name="detail_path">Path</string>
+    <string name="detail_content">Contents</string>
+    <string name="detail_counting">Counting…</string>
+    <string name="list_pair">%1$s, %2$s</string>
+    <plurals name="selected">
+        <item quantity="one">%d selected</item>
+        <item quantity="other">%d selected</item>
+    </plurals>
+    <plurals name="result_copied">
+        <item quantity="one">%d item copied</item>
+        <item quantity="other">%d items copied</item>
+    </plurals>
+    <plurals name="result_moved">
+        <item quantity="one">%d item moved</item>
+        <item quantity="other">%d items moved</item>
+    </plurals>
+    <plurals name="result_deleted">
+        <item quantity="one">%d item moved to the trash</item>
+        <item quantity="other">%d items moved to the trash</item>
+    </plurals>
+    <plurals name="result_restored">
+        <item quantity="one">%d item restored</item>
+        <item quantity="other">%d items restored</item>
+    </plurals>
+    <plurals name="result_purged">
+        <item quantity="one">%d item deleted for good</item>
+        <item quantity="other">%d items deleted for good</item>
+    </plurals>
+    <plurals name="result_skipped">
+        <item quantity="one">%d skipped</item>
+        <item quantity="other">%d skipped</item>
+    </plurals>
+    <plurals name="result_failed">
+        <item quantity="one">%d item failed</item>
+        <item quantity="other">%d items failed</item>
+    </plurals>
+    <plurals name="more">
+        <item quantity="one">and %d more</item>
+        <item quantity="other">and %d more</item>
+    </plurals>
+    <plurals name="share_limit">
+        <item quantity="one">At most %d file can be shared at once.</item>
+        <item quantity="other">At most %d files can be shared at once.</item>
+    </plurals>
+    <plurals name="files">
+        <item quantity="one">%d file</item>
+        <item quantity="other">%d files</item>
+    </plurals>
+    <plurals name="folders">
+        <item quantity="one">%d folder</item>
+        <item quantity="other">%d folders</item>
+    </plurals>
+    <string name="trash">Trash</string>
+    <string name="trash_empty_action">Empty</string>
+    <string name="trash_empty_title">Empty trash?</string>
+    <string name="trash_is_empty">The trash is empty</string>
+    <string name="trash_summary">%1$s in total. After 30 days, items are deleted for good.</string>
+    <string name="restore">Restore</string>
+    <string name="restore_question">Put it back in its original place?</string>
+    <string name="purge">Delete for good</string>
+    <string name="purge_text">This can\'t be undone.</string>
+    <string name="trash_takes">The trash takes up %1$s.</string>
+    <string name="low_space">Storage is almost full. The trash takes up %1$s.</string>
+    <string name="dismiss">Dismiss</string>
+    <plurals name="purge_title">
+        <item quantity="one">Delete %d item for good?</item>
+        <item quantity="other">Delete %d items for good?</item>
+    </plurals>
+    <plurals name="days_left">
+        <item quantity="one">%d day left</item>
+        <item quantity="other">%d days left</item>
+    </plurals>
 </resources>
