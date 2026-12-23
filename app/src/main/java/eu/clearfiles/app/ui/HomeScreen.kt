@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -76,7 +77,8 @@ fun HomeScreen(viewModel: FilesViewModel) {
     Column(Modifier.fillMaxSize()) {
         TopBar(stringResource(R.string.app_name)) { Menu { close -> MenuItem(R.string.info) { close(); info = true } } }
         LazyVerticalGrid(
-            GridCells.Adaptive(104.dp), Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+            // With large text two wide tiles in a row keep words whole.
+            GridCells.Adaptive(104.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.5f)), Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             wide("search") {
@@ -144,7 +146,7 @@ private fun Tile(@DrawableRes icon: Int, label: Int, enabled: Boolean = true, on
     val colors = LocalClearColors.current
     Column(
         Modifier.fillMaxWidth().alpha(if (enabled) 1f else DISABLED_ALPHA).clip(RoundedCornerShape(12.dp)).background(colors.raised)
-            .clickable(enabled, role = Role.Button, onClick = onClick).heightIn(min = 88.dp).padding(horizontal = 6.dp, vertical = 12.dp),
+            .clickable(enabled, role = Role.Button, onClick = onClick).heightIn(min = 96.dp).padding(horizontal = 6.dp, vertical = 12.dp),
         Arrangement.spacedBy(6.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
     ) {
         Icon(painterResource(icon), null, Modifier.size(28.dp), tint = colors.mark)

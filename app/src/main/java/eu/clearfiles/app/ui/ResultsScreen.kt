@@ -36,7 +36,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -184,11 +183,12 @@ private fun <T : Any> Filter(name: Int, chosen: T?, values: List<T>, label: @Com
     Box {
         FilterChip(
             chosen != null, { open = true }, { Text(if (chosen == null) stringResource(name) else label(chosen)) }, enabled = enabled,
-            trailingIcon = { Icon(painterResource(R.drawable.ic_chevron), null, Modifier.size(18.dp).rotate(90f)) },
+            trailingIcon = { Icon(painterResource(R.drawable.ic_expand), null, Modifier.size(18.dp)) },
             colors = FilterChipDefaults.filterChipColors(
                 labelColor = colors.body, iconColor = colors.mark,
                 selectedContainerColor = colors.tint, selectedLabelColor = colors.heading, selectedTrailingIconColor = colors.heading,
             ),
+            border = FilterChipDefaults.filterChipBorder(enabled, chosen != null, borderColor = colors.mark, disabledBorderColor = colors.tint),
         )
         DropdownMenu(open, onDismissRequest = { open = false }) {
             MenuItem(R.string.filter_any, checked = chosen == null) { open = false; onChoose(null) }
