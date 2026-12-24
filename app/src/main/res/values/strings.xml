@@ -185,4 +185,14 @@
         <item quantity="one">Last %d day</item>
         <item quantity="other">Last %d days</item>
     </plurals>
+    <string name="storage_read_only">%1$s of %2$s free, read-only</string>
+    <string name="storage_restart">Restart clearfiles to read it</string>
+    <string name="storage_not_allowed">Android 11 doesn\'t let apps read USB drives</string>
+    <string name="storage_removed">%1$s was removed</string>
+    <string name="favorite_not_attached">Not attached</string>
+    <string name="storage_reading">Reading %1$s …</string>
+    <plurals name="result_originals">
+        <item quantity="one">The original is in the trash.</item>
+        <item quantity="other">The originals are in the trash.</item>
+    </plurals>
 </resources>

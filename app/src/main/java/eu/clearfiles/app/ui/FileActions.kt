@@ -74,6 +74,7 @@ fun SelectionBar(viewModel: FilesViewModel, entries: List<Entry>, opener: FileOp
     val selection by viewModel.selection.collectAsStateWithLifecycle()
     val running by viewModel.running.collectAsStateWithLifecycle()
     val canChange by viewModel.canChangeSelection.collectAsStateWithLifecycle()
+    val canCopy by viewModel.canCopySelection.collectAsStateWithLifecycle()
     val idle = running == null
     val changeable = idle && canChange
     val onlyFiles = remember(entries, selection) { entries.none { it.isDirectory && it.file in selection } }
@@ -84,7 +85,7 @@ fun SelectionBar(viewModel: FilesViewModel, entries: List<Entry>, opener: FileOp
         pluralStringResource(R.plurals.selected, selection.size, selection.size),
         navigation = { BarButton(R.drawable.ic_close, stringResource(R.string.select_end), onClick = viewModel::clearSelection) },
     ) {
-        BarButton(R.drawable.ic_copy, stringResource(R.string.copy), changeable) { viewModel.beginTransfer(isMove = false) }
+        BarButton(R.drawable.ic_copy, stringResource(R.string.copy), idle && canCopy) { viewModel.beginTransfer(isMove = false) }
         BarButton(R.drawable.ic_move, stringResource(R.string.move), changeable) { viewModel.beginTransfer(isMove = true) }
         BarButton(R.drawable.ic_delete, stringResource(R.string.delete), changeable) { viewModel.deleteSelection() }
         Menu { close ->
@@ -111,7 +112,7 @@ fun SelectionBar(viewModel: FilesViewModel, entries: List<Entry>, opener: FileOp
 @Composable
 fun FavoriteItem(viewModel: FilesViewModel, dir: File, close: () -> Unit) {
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
-    if (remember(dir) { favoritePath(viewModel.volume, dir) } == null) return
-    val isFavorite = favorites.any { it.dir == dir }
+    val path = remember(dir) { viewModel.volumeOf(dir)?.let { favoritePath(it, dir) } } ?: return
+    val isFavorite = favorites.any { it.path == path }
     MenuItem(if (isFavorite) R.string.favorite_remove else R.string.favorite_add) { close(); viewModel.toggleFavorite(dir) }
 }

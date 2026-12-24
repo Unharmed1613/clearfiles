@@ -47,7 +47,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import eu.clearfiles.app.FilesViewModel
 import eu.clearfiles.app.R
@@ -94,12 +96,18 @@ fun ResultsScreen(viewModel: FilesViewModel, screen: Screen, stateKey: String, s
             }
         }
         if (query != null) Filters(query, enabled = selection.isEmpty(), viewModel::updateQuery)
+        if (shown != null && !shown.isEmptyYet && query?.isEmpty != true) shown.reading.forEach { volume ->
+            Text(
+                stringResource(R.string.storage_reading, volume.name()), Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                color = LocalClearColors.current.body, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             val view = options
             when {
                 query?.isEmpty == true -> Hint(R.drawable.ic_search, R.string.search_hint)
                 shown == null || view == null -> Unit
-                !shown.isComplete -> Hint(R.drawable.ic_search, R.string.search_reading)
+                shown.isEmptyYet -> Hint(R.drawable.ic_search, R.string.search_reading)
                 shown.entries.isEmpty() -> Hint(R.drawable.ic_search, R.string.search_nothing)
                 else -> states.SaveableStateProvider(stateKey) {
                     EntryList(
@@ -112,7 +120,7 @@ fun ResultsScreen(viewModel: FilesViewModel, screen: Screen, stateKey: String, s
                             }
                         },
                         onLongClick = { viewModel.toggle(it.file) },
-                        Modifier.fillMaxSize(), root = viewModel.volume.root,
+                        Modifier.fillMaxSize(), volumeOf = viewModel::volumeOf,
                     )
                 }
             }

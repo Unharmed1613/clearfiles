@@ -31,14 +31,22 @@ data class BackStack(val screens: List<Screen>) {
         else -> push(Screen.Folder(dir))
     }
 
-    /** Null if back leaves the app. */
-    fun back(root: File): BackStack? {
+    /** Null if back leaves the app. [rootOf] is null for a folder on a volume that is gone; that one is simply left. */
+    fun back(rootOf: (File) -> File?): BackStack? {
         val top = top
-        if (top is Screen.Folder && top.dir != root && top.dir != top.entry && top.dir.isSameOrInside(top.entry)) {
+        val root = (top as? Screen.Folder)?.let { rootOf(it.dir) }
+        if (top is Screen.Folder && root != null && top.dir != root && top.dir != top.entry && top.dir.isSameOrInside(top.entry)) {
             return replaceTop(Screen.Folder(top.dir.parentFile ?: root, top.entry))
         }
         return if (screens.size == 1) null else BackStack(screens.dropLast(1))
     }
+
+    /** Drops the folders on the volume with this [root]. */
+    fun without(root: File) = without { it.isSameOrInside(root) }
+
+    /** Drops the folders that are gone, and leads to the start page if nothing is left. */
+    fun without(isGone: (File) -> Boolean) =
+        BackStack(screens.filterNot { it is Screen.Folder && isGone(it.dir) }.ifEmpty { listOf(Screen.Home) })
 
     /** Only folders can take files, so results do not stay on the way back. */
     fun forTransfer(home: Screen) = BackStack(listOfNotNull(home, top as? Screen.Folder))

@@ -23,7 +23,7 @@ class BackStackTest {
     private fun stack(vararg screens: Screen) = BackStack(screens.toList())
 
     /** Every stop on the way out of the app. */
-    private fun wayBack(start: BackStack) = generateSequence(start) { it.back(root) }.drop(1).toList()
+    private fun wayBack(start: BackStack) = generateSequence(start) { it.back { root } }.drop(1).toList()
 
     @Test fun backGoesUpToWhereTheUserCameIn() =
         assertEquals(listOf(stack(Search(), Folder(a)), stack(Search())), wayBack(stack(Search(), Folder(b, entry = a))))
@@ -34,7 +34,7 @@ class BackStackTest {
     @Test fun backInTheLastFolderGoesUpToTheRoot() =
         assertEquals(listOf(stack(Folder(root))), wayBack(stack(Folder(a, entry = root))))
 
-    @Test fun backFromTrash() = assertEquals(stack(Folder(a)), stack(Folder(a), Trash).back(root))
+    @Test fun backFromTrash() = assertEquals(stack(Folder(a)), stack(Folder(a), Trash).back { root })
 
     @Test fun openFolderInAFolderKeepsTheEntry() =
         assertEquals(stack(Home, Folder(b, entry = a)), stack(Home, Folder(a, reveal = File(a, "x"))).openFolder(b))
@@ -64,4 +64,15 @@ class BackStackTest {
         assertNull(BackStack.decode(listOf("Category\u0000NO_KIND")))
         assertNull(BackStack.decode(listOf("Folder\u0000/r")))
     }
+
+    @Test fun foldersOnARemovedVolumeAreDropped() {
+        val card = File("/s/A")
+        assertEquals(stack(Home), stack(Home, Folder(File("/s/A/x/y"), entry = card)).without(card))
+        assertEquals(stack(Home, Search()), stack(Home, Folder(File("/s/A/x")), Search()).without(card))
+        assertEquals(stack(Home), stack(Folder(File("/s/A/x"))).without(card))
+        assertEquals(stack(Home, Folder(a)), stack(Home, Folder(a)).without(card))
+    }
+
+    @Test fun folderOnAnUnknownVolumeIsSimplyLeft() =
+        assertEquals(stack(Home), stack(Home, Folder(File("/s/A/x"), entry = File("/s/A"))).back { null })
 }

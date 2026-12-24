@@ -63,8 +63,8 @@ import eu.clearfiles.app.FilesViewModel
 import eu.clearfiles.app.R
 import eu.clearfiles.app.Screen
 import eu.clearfiles.app.Transfer
-import eu.clearfiles.app.core.FailReason
 import eu.clearfiles.app.core.Listing
+import eu.clearfiles.app.core.isSameOrInside
 import eu.clearfiles.app.data.ViewOptions
 import eu.clearfiles.app.ui.theme.LocalClearColors
 import eu.clearfiles.app.work.Task
@@ -99,6 +99,13 @@ fun BrowserScreen(viewModel: FilesViewModel) {
     }
     conflict?.let { ConflictDialog(it, viewModel::answer) }
     Result(viewModel, snackbar)
+    val removed by viewModel.removed.collectAsStateWithLifecycle()
+    val removedText = removed?.let { stringResource(R.string.storage_removed, it) }
+    LaunchedEffect(removedText) {
+        if (removedText == null) return@LaunchedEffect
+        snackbar.showSnackbar(removedText)
+        viewModel.removedShown()
+    }
 }
 
 @Composable
@@ -109,7 +116,12 @@ private fun FolderScreen(viewModel: FilesViewModel, screen: Screen.Folder, state
     val selection by viewModel.selection.collectAsStateWithLifecycle()
     val transfer by viewModel.transfer.collectAsStateWithLifecycle()
     val running by viewModel.running.collectAsStateWithLifecycle()
-    val root = viewModel.volume.root
+    val volumes by viewModel.volumes.collectAsStateWithLifecycle()
+    val volume = remember(volumes, dir) { volumes.find { dir.isSameOrInside(it.root) } }
+    // Null only for the moment between removing a volume and leaving its folder.
+    val root = volume?.root ?: dir
+    val rootName = volume?.name() ?: dir.name
+    val writable = volume != null && !volume.isReadOnly && !volume.isLocked(dir)
     val idle = running == null
     val opener = rememberFileOpener(viewModel, snackbar)
     var dialog by rememberSaveable { mutableStateOf<Dialog?>(null) }
@@ -119,11 +131,11 @@ private fun FolderScreen(viewModel: FilesViewModel, screen: Screen.Folder, state
 
     Column(Modifier.fillMaxSize()) {
         if (selection.isEmpty()) {
-            TopBar(if (dir == root) stringResource(R.string.internal_storage) else dir.name) {
+            TopBar(if (dir == root) rootName else dir.name) {
                 // While a place for other files is being chosen, results would lead nowhere.
                 if (transfer == null) BarButton(R.drawable.ic_search, stringResource(R.string.search)) { viewModel.openSearch() }
                 Menu { close ->
-                    MenuItem(R.string.new_folder, enabled = idle && !viewModel.volume.isLocked(dir)) { close(); dialog = Dialog.NEW_FOLDER }
+                    MenuItem(R.string.new_folder, enabled = idle && writable) { close(); dialog = Dialog.NEW_FOLDER }
                     FavoriteItem(viewModel, dir, close)
                     options?.let { ViewItems(it, viewModel::updateOptions, { dialog = Dialog.SORT }, close) }
                     MenuItem(R.string.trash) { close(); viewModel.open(Screen.Trash) }
@@ -133,7 +145,7 @@ private fun FolderScreen(viewModel: FilesViewModel, screen: Screen.Folder, state
         } else {
             SelectionBar(viewModel, (content?.listing as? Listing.Loaded)?.entries.orEmpty(), opener, inResults = false)
         }
-        PathBar(root, dir, viewModel::open)
+        PathBar(root, rootName, dir, viewModel::open)
         // Only a folder that has been read is shown, otherwise its scroll position would be lost.
         val shown = content?.takeIf { it.dir == dir }
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -160,7 +172,7 @@ private fun FolderScreen(viewModel: FilesViewModel, screen: Screen.Folder, state
             }
         }
         transfer?.let {
-            TransferBar(it, enabled = idle && shown?.listing is Listing.Loaded, viewModel::endTransfer, viewModel::transferHere)
+            TransferBar(it, enabled = idle && writable && shown?.listing is Listing.Loaded, viewModel::endTransfer, viewModel::transferHere)
         }
     }
 
@@ -185,11 +197,13 @@ private fun Result(viewModel: FilesViewModel, snackbar: SnackbarHostState) {
     val undo = finished?.report?.undo.orEmpty()
     if (finished != null && finished.report.failures.isNotEmpty()) {
         val trash by viewModel.trashContent.collectAsStateWithLifecycle()
-        val trashBytes = trash?.bytes ?: 0
+        // Only the trash of the volume that is full would make room.
+        val full = finished.report.failures.firstNotNullOfOrNull { it.full }?.root
+        val trashBytes = trash?.bytes?.entries?.find { it.key.root == full }?.value ?: 0
         var emptying by rememberSaveable { mutableStateOf(false) }
-        val noSpace = trashBytes > 0 && finished.report.failures.any { it.reason == FailReason.NO_SPACE }
-        if (emptying) {
-            EmptyTrashDialog(enabled = true, { viewModel.start(Task.EmptyTrash(listOf(viewModel.volume.root))) }) { emptying = false }
+        val noSpace = trashBytes > 0
+        if (emptying && full != null) {
+            EmptyTrashDialog(enabled = true, { viewModel.start(Task.EmptyTrash(listOf(full))) }) { emptying = false }
             return
         }
         FailureDialog(
@@ -255,13 +269,14 @@ private fun LowSpaceBar(viewModel: FilesViewModel) {
             BarButton(R.drawable.ic_close, stringResource(R.string.dismiss), onClick = viewModel::dismissLowSpace)
         }
     }
-    if (confirming) EmptyTrashDialog(running == null, { if (viewModel.start(Task.EmptyTrash(listOf(viewModel.volume.root)))) confirming = false }) { confirming = false }
+    if (confirming) EmptyTrashDialog(running == null, { if (viewModel.start(Task.EmptyTrash(listOf(viewModel.internalRoot)))) confirming = false }) { confirming = false }
 }
 
 /** Progress of the running task. Quick tasks are over before it appears. */
 @Composable
 private fun RunningBar(viewModel: FilesViewModel) {
     val running by viewModel.running.collectAsStateWithLifecycle()
+    val isCopying by viewModel.isCopying.collectAsStateWithLifecycle()
     val progress by viewModel.progress.collectAsStateWithLifecycle()
     var visible by remember { mutableStateOf(false) }
     LaunchedEffect(running) {
@@ -293,7 +308,7 @@ private fun RunningBar(viewModel: FilesViewModel) {
                 LinearProgressIndicator(Modifier.fillMaxWidth(), color = colors.mark, trackColor = colors.tint)
             }
         }
-        if (running is Task.Copy) BarButton(R.drawable.ic_close, stringResource(R.string.cancel), onClick = viewModel::cancel)
+        if (isCopying) BarButton(R.drawable.ic_close, stringResource(R.string.cancel), onClick = viewModel::cancel)
     }
 }
 
@@ -346,7 +361,7 @@ fun ViewItems(options: ViewOptions, onChange: ((ViewOptions) -> ViewOptions) -> 
 
 /** The way from the root to [dir]; every folder on it can be tapped. */
 @Composable
-private fun PathBar(root: File, dir: File, onOpen: (File) -> Unit) {
+private fun PathBar(root: File, rootName: String, dir: File, onOpen: (File) -> Unit) {
     val colors = LocalClearColors.current
     val scroll = rememberScrollState()
     val folders = remember(root, dir) { generateSequence(dir) { if (it == root) null else it.parentFile }.toList().asReversed() }
@@ -359,7 +374,7 @@ private fun PathBar(root: File, dir: File, onOpen: (File) -> Unit) {
                 Alignment.Center,
             ) {
                 Text(
-                    if (index == 0) stringResource(R.string.internal_storage) else folder.name,
+                    if (index == 0) rootName else folder.name,
                     color = if (index == folders.lastIndex) colors.heading else colors.mark, fontSize = 14.sp, maxLines = 1,
                     fontWeight = if (index == folders.lastIndex) FontWeight.SemiBold else FontWeight.Normal,
                 )

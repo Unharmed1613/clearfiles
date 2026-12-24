@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.sp
 import eu.clearfiles.app.R
 import eu.clearfiles.app.core.Entry
 import eu.clearfiles.app.core.FileKind
+import eu.clearfiles.app.core.Volume
 import eu.clearfiles.app.data.Thumbnails
 import eu.clearfiles.app.data.kindOf
 import eu.clearfiles.app.ui.theme.LocalClearColors
@@ -91,12 +92,12 @@ fun formatDate(context: Context, time: Long, withTime: Boolean = false): String 
     return DateUtils.formatDateTime(context, time, if (withTime) flags or DateUtils.FORMAT_SHOW_TIME else flags)
 }
 
-/** With [root], rows also name the folder of each entry. [reveal] is scrolled to once. */
+/** With [volumeOf], rows also name the folder of each entry. [reveal] is scrolled to once. */
 @Composable
 fun EntryList(
     entries: List<Entry>, grid: Boolean, sortedBy: String, thumbnails: Thumbnails, selection: Set<File>,
     onClick: (Entry) -> Unit, onLongClick: (Entry) -> Unit, modifier: Modifier = Modifier,
-    root: File? = null, reveal: File? = null, onRevealed: () -> Unit = {},
+    volumeOf: ((File) -> Volume?)? = null, reveal: File? = null, onRevealed: () -> Unit = {},
 ) {
     if (grid) {
         val state = rememberLazyGridState()
@@ -115,7 +116,7 @@ fun EntryList(
         Reveal(entries, reveal, onRevealed) { state.scrollToItem(it) }
         LazyColumn(modifier, state, contentPadding = PaddingValues(vertical = 4.dp)) {
             items(entries, key = { it.file.path }, contentType = { 0 }) { entry ->
-                EntryRow(entry, root, thumbnails, entry.file in selection, { onClick(entry) }, { onLongClick(entry) })
+                EntryRow(entry, volumeOf, thumbnails, entry.file in selection, { onClick(entry) }, { onLongClick(entry) })
             }
         }
     }
@@ -141,16 +142,27 @@ private fun Reveal(entries: List<Entry>, file: File?, onRevealed: () -> Unit, sc
     }
 }
 
-/** A folder by its [path] below the root. The end says more than the beginning. */
 @Composable
-fun FolderName(path: String) = Text(
-    path.ifEmpty { stringResource(R.string.internal_storage) }, color = LocalClearColors.current.body, fontSize = 13.sp,
+fun Volume.name(): String = if (isPrimary) stringResource(R.string.internal_storage) else label
+
+/** The path of [dir] below the root of [volume]. */
+fun pathOn(volume: Volume, dir: File): String = dir.path.drop(volume.root.path.length + 1)
+
+/** A folder by its [path] below the root of [volume]. The end says more than the beginning. */
+@Composable
+fun FolderName(volume: Volume, path: String) = Text(
+    when {
+        path.isEmpty() -> volume.name()
+        volume.isPrimary -> path
+        else -> "${volume.label}/$path"
+    },
+    color = LocalClearColors.current.body, fontSize = 13.sp,
     maxLines = 1, overflow = TextOverflow.StartEllipsis,
     style = if (path.isEmpty()) TextStyle.Default else TextStyle(textDirection = TextDirection.Ltr),
 )
 
 @Composable
-private fun EntryRow(entry: Entry, root: File?, thumbnails: Thumbnails, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun EntryRow(entry: Entry, volumeOf: ((File) -> Volume?)?, thumbnails: Thumbnails, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
     val colors = LocalClearColors.current
     val context = LocalContext.current
     val details = if (entry.isLocked) stringResource(R.string.entry_locked) else remember(entry) {
@@ -168,7 +180,8 @@ private fun EntryRow(entry: Entry, root: File?, thumbnails: Thumbnails, selected
         Preview(entry, thumbnails, selected, 44.dp, 24.dp, Modifier.size(44.dp))
         Column(Modifier.weight(1f)) {
             Text(entry.file.name, color = colors.heading, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (root != null) FolderName(remember(entry, root) { entry.file.parentFile!!.path.drop(root.path.length + 1) })
+            val volume = remember(entry, volumeOf) { volumeOf?.invoke(entry.file) }
+            if (volume != null) FolderName(volume, pathOn(volume, entry.file.parentFile!!))
             Text(details, color = colors.body, fontSize = 13.sp)
         }
     }

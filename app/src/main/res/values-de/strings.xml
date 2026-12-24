@@ -184,4 +184,14 @@
         <item quantity="one">Letzter %d Tag</item>
         <item quantity="other">Letzte %d Tage</item>
     </plurals>
+    <string name="storage_read_only">%1$s von %2$s frei, schreibgeschützt</string>
+    <string name="storage_restart">clearfiles neu starten, um ihn zu lesen</string>
+    <string name="storage_not_allowed">Android 11 lässt Apps keine USB-Sticks lesen</string>
+    <string name="storage_removed">%1$s wurde entfernt</string>
+    <string name="favorite_not_attached">Nicht angeschlossen</string>
+    <string name="storage_reading">%1$s wird eingelesen …</string>
+    <plurals name="result_originals">
+        <item quantity="one">Das Original liegt im Papierkorb.</item>
+        <item quantity="other">Die Originale liegen im Papierkorb.</item>
+    </plurals>
 </resources>

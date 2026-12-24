@@ -25,7 +25,7 @@ All files of one kind, such as images or documents, regardless of the folder the
 _Avoid_: Library, collection
 
 **Start page** (Startseite):
-The screen clearfiles opens with. It leads to search, categories, favorites, the internal storage and the trash.
+The screen clearfiles opens with. It leads to search, categories, favorites, the volumes and the trash.
 _Avoid_: Home, dashboard
 
 ## Finding
@@ -55,7 +55,7 @@ To move a **Trashed item** back to its original place, at any time during the **
 _Avoid_: Undo, recover
 
 **Undo** (Rückgängig):
-To reverse the last move, rename or deletion within a few seconds of doing it.
+To reverse the last move, rename or deletion within a few seconds of doing it. After a move to another **Volume**, the copy goes to the **Trash** there.
 _Avoid_: Restore
 
 ## Moving files

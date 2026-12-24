@@ -1,5 +1,9 @@
 package eu.clearfiles.app.ui
 
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.os.Build
 import android.os.Environment
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
@@ -51,9 +55,13 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import eu.clearfiles.app.Favorite
 import eu.clearfiles.app.FilesViewModel
+import eu.clearfiles.app.MainActivity
 import eu.clearfiles.app.R
 import eu.clearfiles.app.Screen
+import eu.clearfiles.app.StorageRow
 import eu.clearfiles.app.core.FileKind
+import eu.clearfiles.app.core.Volume
+import eu.clearfiles.app.data.isUsb
 import eu.clearfiles.app.ui.theme.LocalClearColors
 import java.io.File
 
@@ -63,11 +71,11 @@ private const val DISABLED_ALPHA = 0.38f
 fun HomeScreen(viewModel: FilesViewModel) {
     val favorites by viewModel.favorites.collectAsStateWithLifecycle()
     val transfer by viewModel.transfer.collectAsStateWithLifecycle()
-    val space by viewModel.space.collectAsStateWithLifecycle()
+    val storages by viewModel.storages.collectAsStateWithLifecycle()
     val trash by viewModel.trashContent.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val colors = LocalClearColors.current
-    val root = viewModel.volume.root
+    val running by viewModel.running.collectAsStateWithLifecycle()
     // While a place for other files is being chosen, only folders are of use.
     val browsing = transfer == null
     var info by rememberSaveable { mutableStateOf(false) }
@@ -96,7 +104,7 @@ fun HomeScreen(viewModel: FilesViewModel) {
                 item(kind) { Tile(kind.icon(), kind.categoryLabel(), browsing) { viewModel.open(Screen.Category(kind)) } }
             }
             item("downloads") {
-                Tile(R.drawable.ic_download, R.string.category_downloads) { viewModel.open(File(root, Environment.DIRECTORY_DOWNLOADS)) }
+                Tile(R.drawable.ic_download, R.string.category_downloads) { viewModel.open(File(viewModel.internalRoot, Environment.DIRECTORY_DOWNLOADS)) }
             }
             item(FileKind.APK) { Tile(FileKind.APK.icon(), R.string.category_apks, browsing) { viewModel.open(Screen.Category(FileKind.APK)) } }
             item("recent") { Tile(R.drawable.ic_recent, R.string.recent, browsing) { viewModel.open(Screen.Recent) } }
@@ -105,22 +113,20 @@ fun HomeScreen(viewModel: FilesViewModel) {
             if (favorites.isEmpty()) wide("no favorites") {
                 Text(stringResource(R.string.home_no_favorites), Modifier.padding(horizontal = 4.dp), color = colors.body, fontSize = 14.sp, lineHeight = 20.sp)
             }
-            items(favorites, key = { it.dir.path }, span = { GridItemSpan(maxLineSpan) }) { favorite ->
+            items(favorites, key = { it.path }, span = { GridItemSpan(maxLineSpan) }) { favorite ->
                 FavoriteRow(
-                    favorite, favorite.dir.parentFile!!.path.drop(root.path.length + 1), browsing,
-                    onOpen = { viewModel.open(favorite.dir) }, onRemove = { viewModel.toggleFavorite(favorite.dir) },
+                    favorite, favorite.dir?.let(viewModel::volumeOf), browsing,
+                    onOpen = { favorite.dir?.let(viewModel::open) }, onRemove = { viewModel.removeFavorite(favorite.path) },
                 )
             }
 
             wide("storage") { Heading(R.string.home_storage) }
-            wide("internal storage") {
-                PlaceRow(R.drawable.ic_storage, stringResource(R.string.internal_storage), onClick = { viewModel.open(root) }) {
-                    space?.let { Detail(stringResource(R.string.home_space, formatSize(context, it.free), formatSize(context, it.total))) }
-                }
+            items(storages, key = { "storage ${it.volume.root.path}" }, span = { GridItemSpan(maxLineSpan) }) { row ->
+                StorageRow(row, browsing, idle = running == null) { viewModel.open(row.volume.root) }
             }
             wide("trash") {
                 PlaceRow(R.drawable.ic_delete, stringResource(R.string.trash), enabled = browsing, onClick = { viewModel.open(Screen.Trash) }) {
-                    trash?.let { Detail(if (it.items.isEmpty()) stringResource(R.string.trash_is_empty) else formatSize(context, it.bytes)) }
+                    trash?.let { Detail(if (it.entries.isEmpty()) stringResource(R.string.trash_is_empty) else formatSize(context, it.bytes.values.sum())) }
                 }
             }
         }
@@ -182,16 +188,54 @@ private fun PlaceRow(
     }
 }
 
+/** While a place for other files is being chosen, a read-only volume is of no use. */
+@Composable
+private fun StorageRow(row: StorageRow, browsing: Boolean, idle: Boolean, onOpen: () -> Unit) {
+    val context = LocalContext.current
+    val volume = row.volume
+    val icon = when {
+        volume.isPrimary -> R.drawable.ic_storage
+        isUsb(volume.root) -> R.drawable.ic_usb
+        else -> R.drawable.ic_sd_card
+    }
+    if (!volume.isReadable) {
+        // Since Android 12, a new process may read USB drives; this one started without the permission.
+        val restartHelps = !isUsb(volume.root) || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        PlaceRow(icon, volume.name(), onClick = { restart(context) }, enabled = restartHelps && browsing && idle) {
+            Detail(stringResource(if (restartHelps) R.string.storage_restart else R.string.storage_not_allowed))
+        }
+        return
+    }
+    PlaceRow(icon, volume.name(), onClick = onOpen, enabled = browsing || !volume.isReadOnly) {
+        row.space?.let {
+            val text = if (volume.isReadOnly) R.string.storage_read_only else R.string.home_space
+            Detail(stringResource(text, formatSize(context, it.free), formatSize(context, it.total)))
+        }
+    }
+}
+
+private fun restart(context: Context) {
+    context.startActivity(Intent.makeRestartActivityTask(ComponentName(context, MainActivity::class.java)))
+    Runtime.getRuntime().exit(0)
+}
+
 /** A long press offers to remove it; a missing folder has nothing else to offer. */
 @Composable
-private fun FavoriteRow(favorite: Favorite, parent: String, browsing: Boolean, onOpen: () -> Unit, onRemove: () -> Unit) {
+private fun FavoriteRow(favorite: Favorite, volume: Volume?, browsing: Boolean, onOpen: () -> Unit, onRemove: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     Box {
         PlaceRow(
-            if (favorite.exists) R.drawable.ic_star_filled else R.drawable.ic_star, favorite.dir.name,
+            if (favorite.exists) R.drawable.ic_star_filled else R.drawable.ic_star, favorite.name,
             onClick = { if (favorite.exists) onOpen() else menu = true },
             enabled = favorite.exists || browsing, dimmed = !favorite.exists, onLongClick = if (browsing) ({ menu = true }) else null,
-        ) { if (favorite.exists) FolderName(parent) else Detail(stringResource(R.string.fail_missing)) }
+        ) {
+            val parent = favorite.dir?.parentFile
+            when {
+                volume == null || parent == null -> Detail(stringResource(R.string.favorite_not_attached))
+                favorite.exists -> FolderName(volume, pathOn(volume, parent))
+                else -> Detail(stringResource(R.string.fail_missing))
+            }
+        }
         DropdownMenu(menu, onDismissRequest = { menu = false }) {
             MenuItem(R.string.favorite_remove) { menu = false; onRemove() }
         }

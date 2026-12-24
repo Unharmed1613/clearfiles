@@ -12,8 +12,11 @@ import eu.clearfiles.app.core.Listing
 import eu.clearfiles.app.core.Query
 import eu.clearfiles.app.core.SortKey
 import eu.clearfiles.app.core.TrashedItem
+import eu.clearfiles.app.core.Volume
+import eu.clearfiles.app.core.favoriteDir
 import eu.clearfiles.app.core.favoritePath
 import eu.clearfiles.app.core.followMoves
+import eu.clearfiles.app.core.isSameOrInside
 import eu.clearfiles.app.core.list
 import eu.clearfiles.app.core.recent
 import eu.clearfiles.app.core.search
@@ -41,6 +44,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
@@ -52,17 +56,25 @@ import kotlinx.coroutines.withContext
 /** What was read from [dir], already sorted as in [options]. */
 data class FolderContent(val dir: File, val listing: Listing, val options: ViewOptions)
 
-/** What was found for [screen]. [isComplete] is false until the storage has been read for the first time. */
-data class Results(val screen: Screen, val entries: List<Entry>, val isComplete: Boolean)
+/** What was found for [screen], without the volumes still [reading]. [isEmptyYet]: no volume has been read so far. */
+data class Results(val screen: Screen, val entries: List<Entry>, val reading: List<Volume>, val isEmptyYet: Boolean)
 
 /** Room on the storage, in bytes. */
 data class Space(val free: Long, val total: Long)
 
-/** [bytes] is the size of all [items] together. */
-data class TrashContent(val items: List<TrashedItem>, val bytes: Long)
+/** An attached volume. [space] is null until it has been read. */
+data class StorageRow(val volume: Volume, val space: Space?)
 
-/** [exists] is false while the folder is missing. */
-data class Favorite(val dir: File, val exists: Boolean)
+data class TrashEntry(val item: TrashedItem, val volume: Volume) {
+    /** Ids would not do: a cloned USB drive has the same ones as the original. */
+    val key get() = item.content.path
+}
+
+/** Everything in the trashes of the attached volumes, and how much each of them takes up. */
+data class TrashContent(val entries: List<TrashEntry>, val bytes: Map<Volume, Long>)
+
+/** [dir] is null while the volume is not attached, [exists] is false while the folder is missing. */
+data class Favorite(val path: String, val name: String, val dir: File?, val exists: Boolean)
 
 /** Files waiting for the user to choose where they go. */
 data class Transfer(val sources: List<File>, val isMove: Boolean)
@@ -77,7 +89,11 @@ private const val STACK = "stack"
 @OptIn(ExperimentalCoroutinesApi::class)
 class FilesViewModel(application: Application, private val saved: SavedStateHandle) : AndroidViewModel(application) {
     private val app = application as ClearFilesApp
-    val volume = app.volume
+
+    /** The attached volumes, the internal storage first. */
+    val volumes: StateFlow<List<Volume>> = app.storages.all.map { all -> all.map { it.volume } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, app.storages.all.value.map { it.volume })
+    val internalRoot: File = app.storages.all.value.first().volume.root
     val thumbnails = app.thumbnails
 
     private val _stack = MutableStateFlow(
@@ -106,8 +122,10 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
     val selection: StateFlow<Set<File>> = _selection.asStateFlow()
 
     /** Whether the selection may be moved, renamed or deleted. Takes too long for the main thread with many files. */
-    val canChangeSelection: StateFlow<Boolean> = _selection.mapLatest { files -> files.none(volume::isProtected) }
-        .flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, true)
+    val canChangeSelection: StateFlow<Boolean> = selectionAllows { !it.isReadOnly }
+
+    /** Whether the selection may be copied: that also works from a read-only volume. */
+    val canCopySelection: StateFlow<Boolean> = selectionAllows { true }
     private val _transfer = MutableStateFlow<Transfer?>(null)
     val transfer: StateFlow<Transfer?> = _transfer.asStateFlow()
 
@@ -115,27 +133,38 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
     private val _trashContent = MutableStateFlow<TrashContent?>(null)
     val trashContent: StateFlow<TrashContent?> = _trashContent.asStateFlow()
 
-    /** Ids of the selected items in the trash. */
+    /** [TrashEntry.key] of the selected items in the trash. */
     private val _trashSelection = MutableStateFlow<Set<String>>(emptySet())
     val trashSelection: StateFlow<Set<String>> = _trashSelection.asStateFlow()
     private var readingTrash: Job? = null
 
     /** Counted up when a folder may have appeared or disappeared. */
     private val favoritesChecked = MutableStateFlow(0)
-    val favorites: StateFlow<List<Favorite>> = combine(app.favorites.paths, favoritesChecked) { paths, _ ->
-        val entries = paths.map { Entry(File(volume.root, it), isDirectory = true, 0, 0, isLocked = false) }
-        sortEntries(entries, SortKey.NAME, descending = false, locale).map { Favorite(it.file, it.file.isDirectory) }
+    val favorites: StateFlow<List<Favorite>> = combine(app.favorites.paths, volumes, favoritesChecked) { paths, volumes, _ ->
+        val entries = paths.associateBy { Entry(File(it), isDirectory = true, 0, 0, isLocked = false) }
+        sortEntries(entries.keys.toList(), SortKey.NAME, descending = false, locale).map { entry ->
+            val path = entries.getValue(entry)
+            val dir = favoriteDir(path, volumes)
+            Favorite(path, entry.file.name, dir, exists = dir?.isDirectory == true)
+        }
     }.flowOn(Dispatchers.IO).stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /** Size of the trash if emptying it would help against a full storage, else null. */
     private val _lowSpace = MutableStateFlow<Long?>(null)
     val lowSpace: StateFlow<Long?> = _lowSpace.asStateFlow()
 
-    /** Null until it has been read. */
-    private val _space = MutableStateFlow<Space?>(null)
-    val space: StateFlow<Space?> = _space.asStateFlow()
+    /** By the root of the volume. */
+    private val spaces = MutableStateFlow<Map<File, Space>>(emptyMap())
+    val storages: StateFlow<List<StorageRow>> = combine(volumes, spaces) { volumes, spaces ->
+        volumes.map { StorageRow(it, spaces[it.root]) }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, volumes.value.map { StorageRow(it, null) })
+
+    /** Name of the volume that was removed while one of its folders was open, until that has been shown. */
+    private val _removed = MutableStateFlow<String?>(null)
+    val removed: StateFlow<String?> = _removed.asStateFlow()
 
     val running = app.runner.running
+    val isCopying = app.runner.isCopying
     val progress = app.runner.progress
     val conflict = app.runner.conflict
     private val _result = MutableStateFlow<Finished?>(null)
@@ -151,19 +180,49 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
                 val moved = it.report.moved
                 if (moved.isNotEmpty()) {
                     _transfer.update { waiting -> waiting?.copy(sources = followMoves(waiting.sources, moved)) }
-                    withContext(NonCancellable) { app.favorites.update { paths -> followMoves(paths, moved, volume.root) } }
+                    withContext(NonCancellable) { app.favorites.update { paths -> followMoves(paths, moved, volumes.value) } }
                 }
                 refresh()
             }
         }
         viewModelScope.launch { options.filterNotNull().collect { read(orParent = true) } }
         viewModelScope.launch(Dispatchers.Default) {
-            combine(_stack.map { it.top }.distinctUntilChanged(), app.index.files, options.filterNotNull(), ::Triple)
-                .collectLatest { (screen, files, options) -> find(screen, files, options) }
+            combine(_stack.map { it.top }.distinctUntilChanged(), indexed, options.filterNotNull(), ::Triple)
+                .collectLatest { (screen, indexed, options) -> find(screen, indexed, options) }
+        }
+        viewModelScope.launch {
+            var before = volumes.value
+            volumes.collect { now ->
+                val gone = before.filter { old -> now.none { it.root == old.root } }
+                if (now != before) volumesChanged(gone)
+                before = now
+            }
         }
     }
 
-    private suspend fun find(screen: Screen, files: List<IndexedFile>?, options: ViewOptions) {
+    /** What is known of the files on each volume. */
+    private val indexed get() = app.storages.all.flatMapLatest { all ->
+        val readable = all.filter { it.volume.isReadable }
+        combine(readable.map { storage -> storage.index.files.map { storage.volume to it } }) { it.toList() }
+    }
+
+    private fun selectionAllows(isAllowed: (Volume) -> Boolean) = combine(_selection, volumes) { files, _ -> files }
+        .mapLatest { files -> files.all { file -> volumeOf(file)?.let { isAllowed(it) && !it.isProtected(file) } == true } }
+        .flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, true)
+
+    /** Null if [file] is on no attached volume. */
+    fun volumeOf(file: File): Volume? = app.storages.of(file)?.volume
+
+    private fun volumesChanged(gone: List<Volume>) {
+        fun isGone(file: File) = gone.any { file.isSameOrInside(it.root) }
+        currentDir?.let { dir -> _removed.value = gone.find { dir.isSameOrInside(it.root) }?.label ?: _removed.value }
+        _selection.update { files -> if (files.any(::isGone)) emptySet() else files }
+        _transfer.update { waiting -> waiting?.takeIf { it.sources.none(::isGone) } }
+        if (gone.isNotEmpty()) show(_stack.value.without(::isGone))
+        refresh()
+    }
+
+    private suspend fun find(screen: Screen, indexed: List<Pair<Volume, List<IndexedFile>?>>, options: ViewOptions) {
         if (screen !is Screen.Search && screen !is Screen.Category && screen != Screen.Recent) {
             _results.value = null
             return
@@ -172,18 +231,21 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
         if (screen is Screen.Search && before is Screen.Search && screen.query.text != before.query.text) delay(TYPING_MS)
         val now = System.currentTimeMillis()
         val context = currentCoroutineContext()
+        val files = indexed.mapNotNull { it.second }.let { it.singleOrNull() ?: it.flatten() }
         fun sorted(query: Query): List<Entry> {
-            val found = search(files.orEmpty(), query, options.showHidden, now)
+            val found = search(files, query, options.showHidden, now)
             context.ensureActive()
             return sortEntries(found, options.resultSort, options.resultDescending, locale)
         }
         val entries = when (screen) {
             is Screen.Search -> sorted(screen.query)
             is Screen.Category -> sorted(Query(kind = screen.kind))
-            else -> recent(files.orEmpty(), options.showHidden, now)
+            else -> recent(files, options.showHidden, now)
         }
         context.ensureActive()
-        _results.value = Results(screen, entries, isComplete = files != null)
+        _results.value = Results(
+            screen, entries, reading = indexed.filter { it.second == null }.map { it.first }, isEmptyYet = indexed.all { it.second == null },
+        )
         if (_selection.value.isEmpty()) return
         val existing = entries.mapTo(HashSet()) { it.file }
         if (_stack.value.top == screen) _selection.update { it intersect existing }
@@ -206,7 +268,7 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
     }
 
     /** Opens the folder of [file] and scrolls to it. */
-    fun showInFolder(file: File) = go(_stack.value.push(Screen.Folder(file.parentFile ?: volume.root, reveal = file)))
+    fun showInFolder(file: File) = go(_stack.value.push(Screen.Folder(file.parentFile ?: internalRoot, reveal = file)))
 
     /** The file to scroll to has been reached. */
     fun revealed() {
@@ -215,7 +277,7 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
     }
 
     fun back() {
-        _stack.value.back(volume.root)?.let { go(it) }
+        _stack.value.back { volumeOf(it)?.root }?.let { go(it) }
     }
 
     private fun go(stack: BackStack, orParent: Boolean = true) {
@@ -253,10 +315,10 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
         }
     }
 
-    fun toggleTrash(item: TrashedItem) = _trashSelection.update { if (item.id in it) it - item.id else it + item.id }
+    fun toggleTrash(entry: TrashEntry) = _trashSelection.update { if (entry.key in it) it - entry.key else it + entry.key }
 
     fun selectAllTrash() {
-        _trashSelection.value = _trashContent.value?.items.orEmpty().mapTo(LinkedHashSet()) { it.id }
+        _trashSelection.value = _trashContent.value?.entries.orEmpty().mapTo(LinkedHashSet()) { it.key }
     }
 
     fun dismissLowSpace() {
@@ -310,8 +372,12 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
 
     /** Adds or removes [dir]; places that cannot be favorites are left alone. */
     fun toggleFavorite(dir: File) {
-        val path = favoritePath(volume, dir) ?: return
+        val path = volumeOf(dir)?.let { favoritePath(it, dir) } ?: return
         viewModelScope.launch { app.favorites.update { if (path in it) it - path else it + path } }
+    }
+
+    fun removeFavorite(path: String) {
+        viewModelScope.launch { app.favorites.update { it - path } }
     }
 
     fun deleteSelection() = withSelection { start(Task.Delete(it)) }
@@ -329,6 +395,10 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
     fun answer(decision: Decision) = app.runner.answer(decision)
     fun cancel() = app.runner.cancel()
 
+    fun removedShown() {
+        _removed.value = null
+    }
+
     fun resultShown(result: Finished) {
         _result.compareAndSet(result, null)
     }
@@ -336,12 +406,19 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
     private fun readTrash() {
         readingTrash?.cancel()
         readingTrash = viewModelScope.launch {
-            val content = withContext(Dispatchers.IO) { TrashContent(app.trash.items(), app.trash.size()) }
+            val readable = app.storages.all.value.filter { it.volume.isReadable }
+            val content = withContext(Dispatchers.IO) {
+                val entries = readable.flatMap { storage -> storage.trash.items().map { TrashEntry(it, storage.volume) } }
+                TrashContent(entries.sortedByDescending { it.item.deletedAt }, readable.associate { it.volume to it.trash.size() })
+            }
             _trashContent.value = content
-            _trashSelection.update { selected -> content.items.map { it.id }.filterTo(LinkedHashSet()) { it in selected } }
-            val space = withContext(Dispatchers.IO) { Space(volume.root.usableSpace, volume.root.totalSpace) }
-            _space.value = space
-            _lowSpace.value = content.bytes.takeIf { showLowSpaceHint(space.free, it, app.lowSpaceDismissed) }
+            _trashSelection.update { selected -> content.entries.map { it.key }.filterTo(LinkedHashSet()) { it in selected } }
+            val read = withContext(Dispatchers.IO) { readable.associate { it.volume.root to Space(it.volume.root.usableSpace, it.volume.root.totalSpace) } }
+            spaces.value = read
+            // Only the internal storage: a full card is no reason to worry.
+            val free = read[internalRoot]?.free ?: return@launch
+            val bytes = content.bytes.entries.find { it.key.isPrimary }?.value ?: 0
+            _lowSpace.value = bytes.takeIf { showLowSpaceHint(free, it, app.lowSpaceDismissed) }
         }
     }
 
@@ -351,6 +428,17 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
         val wanted = currentDir ?: return
         reading = viewModelScope.launch {
             val options = options.filterNotNull().first()
+            var volume = volumeOf(wanted)
+            if (volume == null) {
+                // After a restart, the volumes may not have been read yet.
+                app.volumeWatcher.hasRead.first { it }
+                volume = volumeOf(wanted)
+            }
+            if (volume == null) {
+                clearSelection()
+                show(_stack.value.without { volumeOf(it) == null })
+                return@launch read(orParent = true)
+            }
             val result = withContext(Dispatchers.IO) {
                 var dir = wanted
                 if (orParent) while (dir != volume.root && !volume.isLocked(dir) && !dir.isDirectory) dir = dir.parentFile ?: volume.root

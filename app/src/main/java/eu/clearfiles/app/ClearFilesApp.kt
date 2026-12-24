@@ -32,10 +32,6 @@ class ClearFilesApp : Application() {
     val favorites by lazy { FavoriteStore(this) }
     val thumbnails by lazy { Thumbnails() }
 
-    val volume get() = storages.all.value.first().volume
-    val trash get() = storages.all.value.first().trash
-    val index get() = storages.all.value.first().index
-
     /** Holds until the app is started again. */
     var lowSpaceDismissed = false
 

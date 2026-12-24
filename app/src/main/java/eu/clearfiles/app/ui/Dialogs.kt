@@ -59,6 +59,7 @@ import eu.clearfiles.app.core.FailReason
 import eu.clearfiles.app.core.FileKind
 import eu.clearfiles.app.core.NameProblem
 import eu.clearfiles.app.core.SortKey
+import eu.clearfiles.app.core.UndoStep
 import eu.clearfiles.app.core.checkName
 import eu.clearfiles.app.core.countContents
 import eu.clearfiles.app.core.extensionStart
@@ -294,7 +295,10 @@ fun successMessage(resources: Resources, finished: Finished): String? {
     fun count(id: Int, number: Int) = if (number == 0) null else resources.getQuantityString(id, number, number)
     val done = if (report.done == 0) null else when (finished.task) {
         is Task.Copy -> count(R.plurals.result_copied, report.done)
-        is Task.Move -> count(R.plurals.result_moved, report.done)
+        is Task.Move -> listOfNotNull(
+            count(R.plurals.result_moved, report.done),
+            count(R.plurals.result_originals, report.undo.count { it is UndoStep.MoveBackAcross }),
+        ).joinToString(". ")
         is Task.Delete -> count(R.plurals.result_deleted, report.done)
         is Task.Restore -> count(R.plurals.result_restored, report.done)
         is Task.Purge, is Task.EmptyTrash -> count(R.plurals.result_purged, report.done)

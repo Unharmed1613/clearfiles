@@ -41,8 +41,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import eu.clearfiles.app.FilesViewModel
 import eu.clearfiles.app.R
+import eu.clearfiles.app.TrashEntry
 import eu.clearfiles.app.core.FileKind
-import eu.clearfiles.app.core.TrashedItem
 import eu.clearfiles.app.core.daysLeft
 import eu.clearfiles.app.data.kindOf
 import eu.clearfiles.app.ui.theme.LocalClearColors
@@ -58,8 +58,9 @@ fun TrashScreen(viewModel: FilesViewModel) {
     val idle = running == null
     val context = LocalContext.current
     val colors = LocalClearColors.current
-    val items = content?.items.orEmpty()
-    val selection = items.filter { it.id in selected }
+    val items = content?.entries.orEmpty()
+    val selection = items.filter { it.key in selected }
+    val emptied = items.map { it.volume }.filterNot { it.isReadOnly }.map { it.root }.distinct()
     var dialog by rememberSaveable { mutableStateOf<TrashDialog?>(null) }
     var tapped by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -71,7 +72,7 @@ fun TrashScreen(viewModel: FilesViewModel) {
                 stringResource(R.string.trash),
                 navigation = { BarButton(R.drawable.ic_back, stringResource(R.string.back), onClick = viewModel::back) },
             ) {
-                TextButton({ dialog = TrashDialog.EMPTY }, Modifier.heightIn(min = 48.dp), enabled = idle && items.isNotEmpty()) {
+                TextButton({ dialog = TrashDialog.EMPTY }, Modifier.heightIn(min = 48.dp), enabled = idle && emptied.isNotEmpty()) {
                     Text(stringResource(R.string.trash_empty_action))
                 }
             }
@@ -80,7 +81,7 @@ fun TrashScreen(viewModel: FilesViewModel) {
                 pluralStringResource(R.plurals.selected, selection.size, selection.size),
                 navigation = { BarButton(R.drawable.ic_close, stringResource(R.string.select_end), onClick = viewModel::clearSelection) },
             ) {
-                BarButton(R.drawable.ic_restore, stringResource(R.string.restore), idle) { viewModel.start(Task.Restore(selection)) }
+                BarButton(R.drawable.ic_restore, stringResource(R.string.restore), idle) { viewModel.start(Task.Restore(selection.map { it.item })) }
                 BarButton(R.drawable.ic_delete, stringResource(R.string.purge), idle) { dialog = TrashDialog.PURGE }
                 Menu { close -> MenuItem(R.string.select_all) { close(); viewModel.selectAllTrash() } }
             }
@@ -90,22 +91,22 @@ fun TrashScreen(viewModel: FilesViewModel) {
             Hint(R.drawable.ic_delete, R.string.trash_is_empty)
         } else if (shown != null) {
             Text(
-                stringResource(R.string.trash_summary, formatSize(context, shown.bytes)),
+                stringResource(R.string.trash_summary, formatSize(context, shown.bytes.values.sum())),
                 Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = colors.body, fontSize = 14.sp, lineHeight = 20.sp,
             )
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 4.dp)) {
-                items(items, key = { it.id }) { item ->
+                items(items, key = { it.key }) { entry ->
                     TrashRow(
-                        item, item.id in selected,
-                        onClick = { if (selection.isEmpty()) tapped = item.id else viewModel.toggleTrash(item) },
-                        onLongClick = { viewModel.toggleTrash(item) },
+                        entry, entry.key in selected,
+                        onClick = { if (selection.isEmpty()) tapped = entry.key else viewModel.toggleTrash(entry) },
+                        onLongClick = { viewModel.toggleTrash(entry) },
                     )
                 }
             }
         }
     }
 
-    items.find { it.id == tapped }?.let { item ->
+    items.find { it.key == tapped }?.item?.let { item ->
         AlertDialog(
             onDismissRequest = { tapped = null },
             title = { Text(item.content.name, maxLines = 4, overflow = TextOverflow.Ellipsis) },
@@ -119,10 +120,10 @@ fun TrashScreen(viewModel: FilesViewModel) {
         )
     }
     when (dialog) {
-        TrashDialog.EMPTY -> EmptyTrashDialog(idle, { if (viewModel.start(Task.EmptyTrash(listOf(viewModel.volume.root)))) dialog = null }) { dialog = null }
+        TrashDialog.EMPTY -> EmptyTrashDialog(idle, { if (viewModel.start(Task.EmptyTrash(emptied))) dialog = null }) { dialog = null }
         TrashDialog.PURGE -> if (selection.isEmpty()) dialog = null else ConfirmPurge(
             pluralStringResource(R.plurals.purge_title, selection.size, selection.size), idle,
-            { if (viewModel.start(Task.Purge(selection))) dialog = null },
+            { if (viewModel.start(Task.Purge(selection.map { it.item }))) dialog = null },
         ) { dialog = null }
         null -> Unit
     }
@@ -144,8 +145,9 @@ private fun ConfirmPurge(title: String, enabled: Boolean, onConfirm: () -> Unit,
 )
 
 @Composable
-private fun TrashRow(item: TrashedItem, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun TrashRow(entry: TrashEntry, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
     val colors = LocalClearColors.current
+    val item = entry.item
     val kind = remember(item) { if (item.content.isDirectory) FileKind.FOLDER else kindOf(item.content) }
     val days = daysLeft(item.deletedAt, System.currentTimeMillis())
     val folder = item.originalPath.substringBeforeLast('/', "")
@@ -165,7 +167,7 @@ private fun TrashRow(item: TrashedItem, selected: Boolean, onClick: () -> Unit, 
         }
         Column(Modifier.weight(1f)) {
             Text(item.content.name, color = colors.heading, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            FolderName(folder)
+            FolderName(entry.volume, folder)
             Text(pluralStringResource(R.plurals.days_left, days, days), color = colors.body, fontSize = 13.sp)
         }
     }
