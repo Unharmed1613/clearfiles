@@ -34,7 +34,7 @@ class CopyService : Service() {
         // Android expects this after every start, even if the copy is over already.
         show(runner.progress.value)
         if (updates == null) updates = scope.launch(Dispatchers.Main) {
-            while (runner.running.value is Task.Copy) {
+            while (runner.isCopying.value) {
                 show(runner.progress.value)
                 delay(500)
             }
@@ -69,7 +69,7 @@ class CopyService : Service() {
         val percent = if (progress == null || progress.bytesTotal == 0L) 0 else (progress.bytesDone * 100 / progress.bytesTotal).toInt()
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_copy)
-            .setContentTitle(getString(R.string.copy_running))
+            .setContentTitle(getString(if (runner.running.value is Task.Move) R.string.move_running else R.string.copy_running))
             .setContentText(progress?.name)
             .setProgress(100, percent, progress == null)
             .setContentIntent(open)

@@ -40,6 +40,7 @@
     <string name="open_missing">Diese Datei gibt es nicht mehr.</string>
     <string name="copy_channel">Dateien kopieren</string>
     <string name="copy_running">Dateien werden kopiert</string>
+    <string name="move_running">Dateien werden verschoben</string>
     <string name="working">Wird ausgeführt …</string>
     <string name="progress_bytes">%1$s von %2$s</string>
     <string name="select_all">Alle auswählen</string>

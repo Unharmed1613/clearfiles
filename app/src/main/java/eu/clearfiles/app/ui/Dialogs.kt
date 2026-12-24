@@ -297,7 +297,7 @@ fun successMessage(resources: Resources, finished: Finished): String? {
         is Task.Move -> count(R.plurals.result_moved, report.done)
         is Task.Delete -> count(R.plurals.result_deleted, report.done)
         is Task.Restore -> count(R.plurals.result_restored, report.done)
-        is Task.Purge, Task.EmptyTrash -> count(R.plurals.result_purged, report.done)
+        is Task.Purge, is Task.EmptyTrash -> count(R.plurals.result_purged, report.done)
         is Task.Rename -> resources.getString(R.string.result_renamed)
         is Task.Undo -> resources.getString(R.string.result_undone)
         is Task.CreateFolder -> null // The new folder is visible.

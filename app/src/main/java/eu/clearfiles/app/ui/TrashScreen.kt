@@ -119,7 +119,7 @@ fun TrashScreen(viewModel: FilesViewModel) {
         )
     }
     when (dialog) {
-        TrashDialog.EMPTY -> EmptyTrashDialog(idle, { if (viewModel.start(Task.EmptyTrash)) dialog = null }) { dialog = null }
+        TrashDialog.EMPTY -> EmptyTrashDialog(idle, { if (viewModel.start(Task.EmptyTrash(listOf(viewModel.volume.root)))) dialog = null }) { dialog = null }
         TrashDialog.PURGE -> if (selection.isEmpty()) dialog = null else ConfirmPurge(
             pluralStringResource(R.plurals.purge_title, selection.size, selection.size), idle,
             { if (viewModel.start(Task.Purge(selection))) dialog = null },

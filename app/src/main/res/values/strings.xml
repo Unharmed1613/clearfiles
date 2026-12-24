@@ -41,6 +41,7 @@
     <string name="open_missing">This file no longer exists.</string>
     <string name="copy_channel">Copying files</string>
     <string name="copy_running">Copying files</string>
+    <string name="move_running">Moving files</string>
     <string name="working">Working…</string>
     <string name="progress_bytes">%1$s of %2$s</string>
     <string name="select_all">Select all</string>

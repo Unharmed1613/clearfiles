@@ -11,9 +11,12 @@ import eu.clearfiles.app.core.Failure
 import eu.clearfiles.app.core.FileOperations
 import eu.clearfiles.app.core.Progress
 import eu.clearfiles.app.core.Report
-import eu.clearfiles.app.core.Trash
+import eu.clearfiles.app.core.Storage
+import eu.clearfiles.app.core.Storages
 import eu.clearfiles.app.core.TrashedItem
 import eu.clearfiles.app.core.UndoStep
+import eu.clearfiles.app.core.isSameOrInside
+import eu.clearfiles.app.data.isUsb
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
@@ -38,7 +41,9 @@ sealed interface Task {
     data class Rename(val file: File, val newName: String) : Task
     data class CreateFolder(val parent: File, val name: String) : Task
     data class Purge(val items: List<TrashedItem>) : Task
-    data object EmptyTrash : Task
+
+    /** Empties the trash of the volumes with these roots. */
+    data class EmptyTrash(val roots: List<File>) : Task
     data class Undo(val steps: List<UndoStep>) : Task
 }
 
@@ -48,13 +53,17 @@ data class Finished(val task: Task, val report: Report)
 class OperationRunner(
     private val context: Context,
     private val operations: FileOperations,
-    private val trash: Trash,
+    private val storages: Storages,
     private val scope: CoroutineScope,
 ) {
     /** Held by whatever changes files, including the automatic purge. */
     private val mutex = Mutex()
     private val _running = MutableStateFlow<Task?>(null)
     val running: StateFlow<Task?> = _running.asStateFlow()
+    private val _isCopying = MutableStateFlow(false)
+
+    /** True while files are copied, also for a move to another volume: that takes long and can be cancelled. */
+    val isCopying: StateFlow<Boolean> = _isCopying.asStateFlow()
     private val _progress = MutableStateFlow<Progress?>(null)
     val progress: StateFlow<Progress?> = _progress.asStateFlow()
     private val _conflict = MutableStateFlow<Conflict?>(null)
@@ -65,6 +74,9 @@ class OperationRunner(
     val finished: Flow<Finished> = _finished.receiveAsFlow()
 
     @Volatile private var cancelled = false
+
+    /** Set when the running task was cancelled because one of its volumes is gone. */
+    @Volatile private var volumeGone = false
     @Volatile private var answer: CompletableDeferred<Decision>? = null
 
     private val resolver = ConflictResolver { conflict ->
@@ -80,35 +92,75 @@ class OperationRunner(
         }
     }
 
-    init {
-        // Whatever is left there comes from a copy that was killed.
-        scope.launch(Dispatchers.IO) { mutex.withLock { trash.clearTemp() } }
+    fun volumeAdded(storage: Storage) {
+        if (!canClean(storage)) return
+        scope.launch(Dispatchers.IO) {
+            mutex.withLock {
+                // Whatever is left there comes from a copy that was killed, or from a volume that was pulled out.
+                storage.trash.clearTemp()
+                tidyUp()
+            }
+        }
+    }
+
+    /** Ends a copy from or to a volume that is not there anymore. */
+    fun volumeRemoved(root: File) {
+        val (sources, targetDir) = when (val task = _running.value) {
+            is Task.Copy -> task.sources to task.targetDir
+            is Task.Move -> task.sources to task.targetDir
+            else -> return
+        }
+        if (!targetDir.isSameOrInside(root) && sources.none { it.isSameOrInside(root) }) return
+        volumeGone = true
+        cancel()
     }
 
     /** False while another task runs. */
     fun start(task: Task): Boolean {
         if (!_running.compareAndSet(null, task)) return false
         cancelled = false
-        if (task is Task.Copy) CopyService.start(context)
+        volumeGone = false
+        if (task is Task.Copy) copyStarts()
         scope.launch(Dispatchers.IO) {
+            if (task is Task.Move && operations.crossesVolumes(task.sources, task.targetDir)) copyStarts()
             val report = mutex.withLock {
                 try {
-                    run(task)
+                    withReason(task, run(task)).also { tidyUp() }
                 } catch (e: IOException) {
                     unexpected(task)
                 } catch (e: RuntimeException) {
                     unexpected(task)
                 }
             }
-            if (report.changed.isNotEmpty()) {
-                MediaScannerConnection.scanFile(context, report.changed.map { it.path }.toTypedArray(), null, null)
-            }
+            // Android keeps no list of what is on USB drives.
+            val listed = report.changed.filterNot(::isUsb)
+            if (listed.isNotEmpty()) MediaScannerConnection.scanFile(context, listed.map { it.path }.toTypedArray(), null, null)
             _progress.value = null
+            _isCopying.value = false
             _running.value = null
             _finished.send(Finished(task, report))
         }
         return true
     }
+
+    private fun copyStarts() {
+        _isCopying.value = true
+        CopyService.start(context)
+    }
+
+    /** The user did not cancel if the volume is gone. */
+    private fun withReason(task: Task, report: Report): Report {
+        if (!volumeGone || !report.cancelled) return report
+        if (report.failures.any { it.reason == FailReason.REMOVED }) return report.copy(cancelled = false)
+        val source = if (task is Task.Copy) task.sources.first() else (task as Task.Move).sources.first()
+        val file = _progress.value?.let { File(source.parentFile, it.name) } ?: source
+        return report.copy(cancelled = false, failures = report.failures + Failure(file, FailReason.REMOVED))
+    }
+
+    private fun canClean(storage: Storage) = storage.volume.isReadable && !storage.volume.isReadOnly
+
+    /** Cards and USB drives are used elsewhere too, where an empty trash would only be in the way. */
+    private fun tidyUp() = storages.all.value.filter { !it.volume.isPrimary && canClean(it) }.forEach { it.trash.removeIfEmpty() }
 
     fun answer(decision: Decision) {
         answer?.complete(decision)
@@ -122,7 +174,12 @@ class OperationRunner(
     /** False if a task is running. */
     suspend fun purgeExpired(): Boolean {
         if (_running.value != null) return false
-        withContext(Dispatchers.IO) { mutex.withLock { trash.purgeExpired() } }
+        withContext(Dispatchers.IO) { 
+            mutex.withLock {
+                storages.all.value.filter(::canClean).forEach { it.trash.purgeExpired() }
+                tidyUp()
+            }
+        }
         return true
     }
 
@@ -135,15 +192,25 @@ class OperationRunner(
         is Task.CreateFolder -> operations.createFolder(task.parent, task.name)
         is Task.Undo -> operations.undo(task.steps)
         is Task.Purge -> purge(task.items)
-        Task.EmptyTrash -> purge(trash.items()).also { trash.empty() }
+        is Task.EmptyTrash -> {
+            val trashes = storages.all.value.filter { it.volume.root in task.roots }.map { it.trash }
+            purge(trashes.flatMap { it.items() }).also { trashes.forEach { it.empty() } }
+        }
     }
 
     private fun purge(items: List<TrashedItem>): Report {
-        val (gone, left) = items.partition(trash::purge)
-        return Report(done = gone.size, failures = left.map { Failure(originalFile(it), FailReason.IO) })
+        val failures = items.mapNotNull { item ->
+            val storage = storages.of(item.content)
+            val reason = when {
+                storage == null -> FailReason.REMOVED
+                storage.volume.isReadOnly -> FailReason.READ_ONLY
+                !storage.trash.purge(item) -> FailReason.IO
+                else -> null
+            }
+            reason?.let { Failure(File(item.originalPath), it) }
+        }
+        return Report(done = items.size - failures.size, failures = failures)
     }
-
-    private fun originalFile(item: TrashedItem) = File(trash.volume.root, item.originalPath)
 
     /** A storage that fails in an unforeseen way must not take the app down or look like success. */
     private fun unexpected(task: Task): Report {
@@ -153,9 +220,9 @@ class OperationRunner(
             is Task.Delete -> task.files.first()
             is Task.Rename -> task.file
             is Task.CreateFolder -> File(task.parent, task.name)
-            is Task.Restore -> originalFile(task.items.first())
-            is Task.Purge -> originalFile(task.items.first())
-            is Task.Undo, Task.EmptyTrash -> trash.volume.root
+            is Task.Restore -> File(task.items.first().originalPath)
+            is Task.Purge -> File(task.items.first().originalPath)
+            is Task.Undo, is Task.EmptyTrash -> storages.all.value.first().volume.root
         }
         return Report(done = 0, failures = listOf(Failure(file, FailReason.IO)))
     }

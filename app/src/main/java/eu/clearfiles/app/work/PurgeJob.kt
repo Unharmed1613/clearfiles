@@ -11,6 +11,7 @@ import eu.clearfiles.app.ui.hasFileAccess
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** Removes expired items from the trash once a day, also when the app is not opened. */
@@ -20,7 +21,9 @@ class PurgeJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         if (!hasFileAccess()) return false
         scope.launch {
-            val purged = (application as ClearFilesApp).runner.purgeExpired()
+            val app = application as ClearFilesApp
+            app.volumeWatcher.hasRead.first { it }
+            val purged = app.runner.purgeExpired()
             jobFinished(params, !purged)
         }
         return true

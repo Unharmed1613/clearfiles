@@ -189,7 +189,7 @@ private fun Result(viewModel: FilesViewModel, snackbar: SnackbarHostState) {
         var emptying by rememberSaveable { mutableStateOf(false) }
         val noSpace = trashBytes > 0 && finished.report.failures.any { it.reason == FailReason.NO_SPACE }
         if (emptying) {
-            EmptyTrashDialog(enabled = true, { viewModel.start(Task.EmptyTrash) }) { emptying = false }
+            EmptyTrashDialog(enabled = true, { viewModel.start(Task.EmptyTrash(listOf(viewModel.volume.root))) }) { emptying = false }
             return
         }
         FailureDialog(
@@ -255,7 +255,7 @@ private fun LowSpaceBar(viewModel: FilesViewModel) {
             BarButton(R.drawable.ic_close, stringResource(R.string.dismiss), onClick = viewModel::dismissLowSpace)
         }
     }
-    if (confirming) EmptyTrashDialog(running == null, { if (viewModel.start(Task.EmptyTrash)) confirming = false }) { confirming = false }
+    if (confirming) EmptyTrashDialog(running == null, { if (viewModel.start(Task.EmptyTrash(listOf(viewModel.volume.root)))) confirming = false }) { confirming = false }
 }
 
 /** Progress of the running task. Quick tasks are over before it appears. */

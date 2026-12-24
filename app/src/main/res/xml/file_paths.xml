@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <external-path name="files" path="." />
+    <!-- SD cards and USB drives. -->
+    <root-path name="storage" path="storage/" />
+    <root-path name="usb" path="mnt/media_rw/" />
 </paths>

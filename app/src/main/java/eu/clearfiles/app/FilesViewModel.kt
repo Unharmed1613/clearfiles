@@ -147,7 +147,7 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
         viewModelScope.launch {
             app.runner.finished.collect {
                 _result.value = it
-                app.scope.launch(Dispatchers.IO) { app.index.update(it.report.changed) }
+                app.filesChanged(it.report.changed)
                 val moved = it.report.moved
                 if (moved.isNotEmpty()) {
                     _transfer.update { waiting -> waiting?.copy(sources = followMoves(waiting.sources, moved)) }
@@ -238,13 +238,14 @@ class FilesViewModel(application: Application, private val saved: SavedStateHand
     /** [files] turned out to be gone. */
     fun missing(files: List<File>) {
         refresh()
-        app.scope.launch(Dispatchers.IO) { app.index.update(files) }
+        app.filesChanged(files)
     }
 
     /** The app comes to the front. */
     fun resume() {
         refresh()
-        app.scope.launch(Dispatchers.IO) { app.index.refresh(INDEX_MAX_AGE_MS) }
+        app.volumeWatcher.refresh()
+        app.readFiles(INDEX_MAX_AGE_MS)
         PurgeJob.schedule(app)
         viewModelScope.launch {
             app.runner.purgeExpired()
