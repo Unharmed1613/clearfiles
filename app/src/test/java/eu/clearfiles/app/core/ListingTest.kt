@@ -100,4 +100,6 @@ class ListingTest {
         assertEquals(listOf("a", "b"), sorted(SortKey.SIZE, true, entry("a", size = 2), entry("b", size = 1)))
         assertEquals(listOf("z.JPG", "b.txt", "c.txt"), sorted(SortKey.TYPE, false, entry("c.txt"), entry("b.txt"), entry("z.JPG")))
     }
+
+    @Test fun folderOnAnUnknownVolumeIsMissing() = assertEquals(Listing.Missing, list(root, null, showHidden = false))
 }

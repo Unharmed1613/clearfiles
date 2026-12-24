@@ -37,4 +37,21 @@ class VolumeTest {
         assertTrue(File("/a/b").isSameOrInside(File("/a/b")))
         assertFalse(File("/a").isSameOrInside(File("/a/b")))
     }
+
+    @Test fun usbDrivesHaveNoLockedFolders() {
+        val usb = Volume(root, ".clearfiles-trash", id = "1234-ABCD", hasLockedFolders = false)
+        for (path in listOf("Android", "Android/data", "Android/data/x")) {
+            assertFalse(path, usb.isLocked(File(root, path)))
+            assertFalse(path, usb.isProtected(File(root, path)))
+        }
+        assertTrue(usb.isProtected(root))
+        assertTrue(usb.isProtected(File(root, ".clearfiles-trash")))
+        assertTrue(usb.isProtected(File(root, ".clearfiles-trash-debug/x")))
+    }
+
+    @Test fun withoutIdItIsTheInternalStorage() {
+        assertTrue(volume.isPrimary)
+        assertFalse(Volume(root, "x", id = "1234-ABCD").isPrimary)
+        assertFalse(Volume(root, "x", id = null).isPrimary)
+    }
 }

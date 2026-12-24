@@ -16,6 +16,7 @@ const val RETENTION_MS = 30L * 24 * 60 * 60 * 1000
 /** 1 January 2026. The app did not exist before, so an earlier deletion time comes from a wrong clock. */
 private const val EARLIEST_DELETION = 1_767_225_600_000L
 private const val RECORD_VERSION = "1"
+private const val NO_MEDIA = ".nomedia"
 
 /** [originalPath] is relative to the root of the volume and uses "/". */
 data class TrashedItem(val id: String, val content: File, val originalPath: String, val deletedAt: Long)
@@ -122,6 +123,16 @@ class Trash(val volume: Volume, private val now: () -> Long = System::currentTim
         tempDir.listFiles()?.forEach { deleteTree(it) }
     }
 
+    /** Removes the folder of the trash if nothing is in it, so that it does not lie around on cards and USB drives. */
+    fun removeIfEmpty() {
+        val names = volume.trashDir.list() ?: return
+        if (names.any { it != tempDir.name && it != NO_MEDIA }) return
+        // Fails while there is unfinished work, and then everything stays.
+        if (tempDir.exists() && !tempDir.delete()) return
+        File(volume.trashDir, NO_MEDIA).delete()
+        volume.trashDir.delete()
+    }
+
     /** Deletes something below the temporary folder for good. */
     fun deleteTemp(file: File) {
         if (file.parentFile == tempDir) deleteTree(file)
@@ -136,7 +147,7 @@ class Trash(val volume: Volume, private val now: () -> Long = System::currentTim
         // Purging needs the temporary folder, and on a full storage it could not be created anymore.
         makeDirs(tempDir)
         // Keeps deleted pictures out of the gallery.
-        File(volume.trashDir, ".nomedia").createNewFile()
+        File(volume.trashDir, NO_MEDIA).createNewFile()
     }
 
     private fun makeDirs(dir: File) {

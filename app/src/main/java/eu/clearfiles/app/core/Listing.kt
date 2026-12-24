@@ -19,7 +19,9 @@ sealed interface Listing {
     data object Missing : Listing
 }
 
-fun list(dir: File, volume: Volume, showHidden: Boolean): Listing {
+/** [volume] is the one [dir] is on, null if it is not attached. */
+fun list(dir: File, volume: Volume?, showHidden: Boolean): Listing {
+    if (volume == null) return Listing.Missing
     if (volume.isLocked(dir)) return Listing.Locked
     if (!dir.exists()) return Listing.Missing
     val files = dir.listFiles() ?: return Listing.Unreadable

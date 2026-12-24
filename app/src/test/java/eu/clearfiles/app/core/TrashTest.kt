@@ -244,4 +244,38 @@ class TrashTest {
         assertEquals(30, daysLeft(now + 1_000, now))
         assertEquals(0, daysLeft(now - 2 * RETENTION_MS, now))
     }
+
+    @Test fun removeIfEmptyDeletesFolder() {
+        trash.purge(trash.put(file("a")))
+        trash.removeIfEmpty()
+        assertFalse(volume.trashDir.exists())
+    }
+
+    @Test fun removeIfEmptyKeepsItems() {
+        val item = trash.put(file("a"))
+        trash.removeIfEmpty()
+        assertEquals(listOf(item), trash.items())
+        assertTrue(File(volume.trashDir, ".nomedia").exists())
+        assertTrue(File(volume.trashDir, "tmp").isDirectory)
+    }
+
+    @Test fun removeIfEmptyKeepsForeignFiles() {
+        trash.purge(trash.put(file("a")))
+        val loose = File(volume.trashDir, "loose.txt").apply { writeText("x") }
+        trash.removeIfEmpty()
+        assertEquals("x", loose.readText())
+    }
+
+    @Test fun removeIfEmptyKeepsUnfinishedWork() {
+        val part = trash.newTempFile().apply { writeText("x") }
+        trash.removeIfEmpty()
+        assertEquals("x", part.readText())
+    }
+
+    @Test fun putWorksAfterRemoveIfEmpty() {
+        trash.purge(trash.put(file("a")))
+        trash.removeIfEmpty()
+        val item = trash.put(file("b"))
+        assertEquals(listOf(item), trash.items())
+    }
 }
