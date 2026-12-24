@@ -150,11 +150,14 @@ class OperationRunner(
 
     /** The user did not cancel if the volume is gone. */
     private fun withReason(task: Task, report: Report): Report {
-        if (!volumeGone || !report.cancelled) return report
-        if (report.failures.any { it.reason == FailReason.REMOVED }) return report.copy(cancelled = false)
+        if (!volumeGone) return report
+        // Shortly before Android notices, reading and writing just fails.
+        val failures = report.failures.filterNot { it.reason == FailReason.IO }
+        val isNoted = failures.any { it.reason == FailReason.REMOVED }
+        if (isNoted || !report.cancelled && failures.size == report.failures.size) return report.copy(cancelled = false, failures = failures)
         val source = if (task is Task.Copy) task.sources.first() else (task as Task.Move).sources.first()
         val file = _progress.value?.let { File(source.parentFile, it.name) } ?: source
-        return report.copy(cancelled = false, failures = report.failures + Failure(file, FailReason.REMOVED))
+        return report.copy(cancelled = false, failures = failures + Failure(file, FailReason.REMOVED))
     }
 
     private fun canClean(storage: Storage) = storage.volume.isReadable && !storage.volume.isReadOnly

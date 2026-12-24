@@ -21,6 +21,7 @@ class FileOperationsTest {
     private lateinit var cardTrash: Trash
     private var space = Long.MAX_VALUE
     private var cardSpace = Long.MAX_VALUE
+    private var flushed: (File) -> Unit = {}
     private val asked = mutableListOf<Conflict>()
     private val never = ConflictResolver { error("Must not ask: $it") }
 
@@ -39,6 +40,7 @@ class FileOperationsTest {
         operations = FileOperations(
             { file -> listOf(trash, cardTrash).find { file.isSameOrInside(it.volume.root) } },
             { if (it == card) cardSpace else space },
+            { flushed(it) },
         )
     }
 
@@ -723,5 +725,71 @@ class FileOperationsTest {
     @Test fun crossesVolumes() {
         assertTrue(operations.crossesVolumes(listOf(path("a"), onCard("b")), cardRoot))
         assertFalse(operations.crossesVolumes(listOf(onCard("b")), onCard("to")))
+    }
+
+    @Test fun undoKeepsTheCopyWhenTheVolumeOfTheOriginalIsGone() {
+        cardFile("a", "new")
+        file("a", "old")
+        val moved = move(onCard("a"), to = root, resolver = always(Choice.REPLACE))
+        cardRoot.deleteRecursively()
+        assertEquals(listOf(FailReason.REMOVED), operations.undo(moved.undo).reasons())
+        assertEquals("new", path("a").readText())
+        assertEquals("the replaced file stays where it is, its place is taken", listOf("a" to "old"), trashed(trash))
+        assertFalse(path("a (1)").exists())
+    }
+
+    @Test fun undoKeepsTheCopyWhenTheOriginalWasPurged() {
+        cardFile("a", "x")
+        val moved = move(onCard("a"), to = root)
+        cardTrash.empty()
+        assertEquals(listOf(FailReason.MISSING), operations.undo(moved.undo).reasons())
+        assertEquals("x", path("a").readText())
+        assertEquals(emptyList<TrashedItem>(), trash.items())
+    }
+
+    /** FAT takes some names for the same file that are two files elsewhere. */
+    @Test fun copyNeverWritesOverAFileOfTheSameFolder() {
+        file("dir/a", "1")
+        file("dir/b", "2")
+        val report = move(path("dir"), to = cardRoot, onProgress = {
+            if (it.name == "a") File(File(card.trashDir, "tmp").listFiles()!!.single(), "b").writeText("other")
+        })
+        assertEquals(listOf(FailReason.EXISTS), report.reasons())
+        assertEquals("2", path("dir/b").readText())
+        assertFalse(onCard("dir").exists())
+    }
+
+    // Really written
+
+    @Test fun largeFileIsWrittenBeforeTheOriginalGoes() {
+        path("big").writeBytes(ByteArray(1_000_000))
+        val states = mutableListOf<Pair<Boolean, Boolean>>()
+        flushed = { states += path("big").exists() to onCard("big").exists() }
+        assertDone(1, move(path("big"), to = cardRoot))
+        assertEquals(listOf(true to false), states)
+    }
+
+    @Test fun smallFilesAreWrittenTogetherAtTheEnd() {
+        file("a")
+        file("dir/b")
+        val files = mutableListOf<File>()
+        flushed = { files += it; assertTrue(onCard("a").exists() && onCard("dir/b").exists()) }
+        assertDone(2, move(path("a"), path("dir"), to = cardRoot))
+        assertEquals(listOf(onCard("a"), onCard("dir/b")), files)
+    }
+
+    @Test fun nothingIsForcedOnTheInternalStorage() {
+        cardFile("a")
+        flushed = { error("Must not flush $it") }
+        assertDone(1, copy(onCard("a"), to = root))
+    }
+
+    @Test fun cardRemovedBeforeTheEndIsReported() {
+        val sources = listOf("a", "b").map { file(it) }.toTypedArray()
+        flushed = { cardRoot.deleteRecursively(); throw java.io.IOException("EIO") }
+        val report = move(*sources, to = cardRoot)
+        assertEquals(listOf(FailReason.REMOVED), report.reasons())
+        assertEquals(listOf("a", "b"), trash.items().map { it.originalPath }.sorted())
+        assertDone(2, operations.undo(report.undo))
     }
 }

@@ -2,6 +2,7 @@ package eu.clearfiles.app.core
 
 import java.io.File
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -46,6 +47,9 @@ data class Progress(val name: String, val bytesDone: Long, val bytesTotal: Long)
 
 private const val CHUNK_BYTES = 256 * 1024
 
+/** Smaller files are written out together at the end: one by one, that takes several times as long. */
+private const val FLUSH_BYTES = 1_000_000L
+
 /** Below this, a failed write is blamed on the full storage. */
 private const val FULL_BYTES = 1_000_000L
 
@@ -57,6 +61,8 @@ class FileOperations(
     /** The trash of the volume a file is on. Null if that volume is not attached. */
     private val trashOf: (File) -> Trash?,
     private val usableSpace: (Volume) -> Long = { it.root.usableSpace },
+    /** Returns once Android has really written the file. */
+    private val flush: (File) -> Unit = { file -> RandomAccessFile(file, "rw").use { it.fd.sync() } },
 ) {
     suspend fun copy(
         sources: List<File>, targetDir: File, resolver: ConflictResolver,
@@ -65,7 +71,7 @@ class FileOperations(
         val copier = Copier(sources, targetDir, isCancelled, onProgress)
         copier.lackOfSpace(sources)?.let { return it }
         return transfer(sources, targetDir, resolver, isCancelled, copier) { source, target, occupant, log ->
-            copier.copy(source) { temp -> place(temp, target, occupant) }
+            copier.copy(source, target) { temp -> place(temp, target, occupant) }
             log.changed += target
         }
     }
@@ -79,7 +85,7 @@ class FileOperations(
         val copier = Copier(moving.filter { crosses(it, targetDir) }, targetDir, isCancelled, onProgress)
         copier.lackOfSpace(moving)?.let { return it }
         val report = transfer(moving, targetDir, resolver, isCancelled, copier, changesSources = true) { source, target, occupant, log ->
-            if (crosses(source, targetDir)) copier.copy(source) { temp ->
+            if (crosses(source, targetDir)) copier.copy(source, target) { temp ->
                 val original = putInTrash(source)
                 val replaced = try {
                     place(temp, target, occupant)
@@ -175,6 +181,8 @@ class FileOperations(
 
     fun undo(steps: List<UndoStep>): Report {
         val log = Log()
+        /** Copies that had to stay: what they replaced cannot go back to its place. */
+        val kept = HashSet<File>()
         for (step in steps.asReversed()) when (step) {
             is UndoStep.MoveBack -> log.attempt(step.to, step.from) {
                 val target = moveBack(step.from, step.to)
@@ -182,20 +190,23 @@ class FileOperations(
                 log.done++
                 log.changed += listOf(step.from, target)
             }
-            is UndoStep.Restore -> log.attempt(originalOf(step.item), step.item.content) {
+            is UndoStep.Restore -> if (originalOf(step.item) !in kept) log.attempt(originalOf(step.item), step.item.content) {
                 log.changed += takeOutOfTrash(step.item, originalOf(step.item))
                 log.done++
             }
             is UndoStep.MoveBackAcross -> {
-                // The original comes first: whatever happens to the copy, the file is back.
+                var isBack = false
                 log.attempt(step.source, step.original.content) {
                     val target = takeOutOfTrash(step.original, step.source)
                     log.moved += Moved(step.copy, target)
                     log.done++
                     log.changed += listOf(step.copy, target)
+                    isBack = true
                 }
-                // Without the original, the copy is the only one within reach.
-                if (!step.original.content.exists() && step.copy.exists()) log.attempt(step.copy) { putInTrash(step.copy) }
+                // Only now: without the original, the copy may be the last one there is.
+                if (step.copy.exists()) {
+                    if (isBack) log.attempt(step.copy) { putInTrash(step.copy) } else kept += step.copy
+                }
             }
         }
         return log.report()
@@ -245,6 +256,9 @@ class FileOperations(
         private val total = sizes.values.sumOf { it.bytes }
         private var before = 0L
 
+        /** Copies that are in their place, but may not have been written completely. */
+        private val unwritten = mutableListOf<File>()
+
         /** The report if there is no room for what will be copied for certain. Any other obstacle is found file by file. */
         fun lackOfSpace(all: List<File>): Report? {
             val volume = trashOf(targetDir)?.volume ?: return null
@@ -265,8 +279,20 @@ class FileOperations(
             before += sizes[source]?.bytes ?: 0
         }
 
-        /** [finish] gets the complete copy and puts it in its place. */
-        fun copy(source: File, finish: (File) -> Unit) {
+        /**
+         * Waits until everything has been written, so that a drive can be pulled out once the task is over.
+         * Until then, the originals are still there: in their place or in the trash.
+         */
+        fun writeOut(log: Log) {
+            for (file in unwritten.asSequence().flatMap { it.walk() }.filter { it.isFile && it.length() < FLUSH_BYTES }) {
+                val failed = log.failures.size
+                log.attempt(file) { flush(file) }
+                if (log.failures.size > failed) return
+            }
+        }
+
+        /** [finish] gets the complete copy and puts it at [target]. */
+        fun copy(source: File, target: File, finish: (File) -> Unit) {
             val trash = attachedTrash(targetDir)
             val volume = trash.volume
             if (sizes.getValue(source).bytes > usableSpace(volume)) throw FailedException(FailReason.NO_SPACE, volume)
@@ -275,12 +301,12 @@ class FileOperations(
                 val temp = trash.newTempFile()
                 try {
                     onProgress(Progress(source.name, done, total))
-                    // On anything that can be pulled out, a file is only complete once it has really been written.
-                    copyTree(source, temp, sync = !volume.isPrimary, isCancelled) { name, bytes ->
+                    copyTree(source, temp, flushes = !volume.isPrimary, isCancelled) { name, bytes ->
                         done += bytes
                         onProgress(Progress(name, done, total))
                     }
                     finish(temp)
+                    if (!volume.isPrimary) unwritten += target
                 } catch (e: IOException) {
                     // The reason has to be found before the unfinished copy makes room again.
                     throw withReason(e, volume)
@@ -328,6 +354,7 @@ class FileOperations(
             cancelled = cancelled || decisions.cancelled
             copier.finished(source)
         }
+        if (log.failures.none { it.reason == FailReason.REMOVED }) copier.writeOut(log)
         return log.report(cancelled)
     }
 
@@ -420,15 +447,17 @@ class FileOperations(
         a.parentFile == b.parentFile && a.name != b.name && a.name.equals(b.name, ignoreCase = true)
 
     private fun copyTree(
-        from: File, to: File, sync: Boolean, isCancelled: () -> Boolean, onBytes: (name: String, bytes: Long) -> Unit,
+        from: File, to: File, flushes: Boolean, isCancelled: () -> Boolean, onBytes: (name: String, bytes: Long) -> Unit,
     ) {
         if (isCancelled()) throw CopyCancelled()
         if (from.isDirectory) {
             val children = from.listFiles() ?: throw IOException("Cannot read $from")
             if (!to.mkdir()) throw IOException("Cannot create $to")
-            children.forEach { copyTree(it, File(to, it.name), sync, isCancelled, onBytes) }
+            children.forEach { copyTree(it, File(to, it.name), flushes, isCancelled, onBytes) }
             return
         }
+        // Some file systems take two different names for the same file.
+        if (to.exists()) throw FileAlreadyExistsException(to.path)
         val modified = from.lastModified()
         from.inputStream().use { input ->
             to.outputStream().use { output ->
@@ -440,9 +469,9 @@ class FileOperations(
                     onBytes(from.name, count.toLong())
                     if (isCancelled()) throw CopyCancelled()
                 }
-                if (sync) output.fd.sync()
             }
         }
+        if (flushes && to.length() >= FLUSH_BYTES) flush(to)
         to.setLastModified(modified)
     }
 

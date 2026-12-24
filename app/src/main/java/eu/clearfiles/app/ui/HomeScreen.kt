@@ -113,7 +113,7 @@ fun HomeScreen(viewModel: FilesViewModel) {
             if (favorites.isEmpty()) wide("no favorites") {
                 Text(stringResource(R.string.home_no_favorites), Modifier.padding(horizontal = 4.dp), color = colors.body, fontSize = 14.sp, lineHeight = 20.sp)
             }
-            items(favorites, key = { it.path }, span = { GridItemSpan(maxLineSpan) }) { favorite ->
+            items(favorites, key = { "favorite ${it.path}" }, span = { GridItemSpan(maxLineSpan) }) { favorite ->
                 FavoriteRow(
                     favorite, favorite.dir?.let(viewModel::volumeOf), browsing,
                     onOpen = { favorite.dir?.let(viewModel::open) }, onRemove = { viewModel.removeFavorite(favorite.path) },

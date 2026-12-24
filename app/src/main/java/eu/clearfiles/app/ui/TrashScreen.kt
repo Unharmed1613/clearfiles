@@ -61,6 +61,7 @@ fun TrashScreen(viewModel: FilesViewModel) {
     val items = content?.entries.orEmpty()
     val selection = items.filter { it.key in selected }
     val emptied = items.map { it.volume }.filterNot { it.isReadOnly }.map { it.root }.distinct()
+    val changeable = idle && selection.none { it.volume.isReadOnly }
     var dialog by rememberSaveable { mutableStateOf<TrashDialog?>(null) }
     var tapped by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -81,8 +82,8 @@ fun TrashScreen(viewModel: FilesViewModel) {
                 pluralStringResource(R.plurals.selected, selection.size, selection.size),
                 navigation = { BarButton(R.drawable.ic_close, stringResource(R.string.select_end), onClick = viewModel::clearSelection) },
             ) {
-                BarButton(R.drawable.ic_restore, stringResource(R.string.restore), idle) { viewModel.start(Task.Restore(selection.map { it.item })) }
-                BarButton(R.drawable.ic_delete, stringResource(R.string.purge), idle) { dialog = TrashDialog.PURGE }
+                BarButton(R.drawable.ic_restore, stringResource(R.string.restore), changeable) { viewModel.start(Task.Restore(selection.map { it.item })) }
+                BarButton(R.drawable.ic_delete, stringResource(R.string.purge), changeable) { dialog = TrashDialog.PURGE }
                 Menu { close -> MenuItem(R.string.select_all) { close(); viewModel.selectAllTrash() } }
             }
         }
@@ -106,13 +107,14 @@ fun TrashScreen(viewModel: FilesViewModel) {
         }
     }
 
-    items.find { it.key == tapped }?.item?.let { item ->
+    items.find { it.key == tapped }?.let { entry ->
+        val item = entry.item
         AlertDialog(
             onDismissRequest = { tapped = null },
             title = { Text(item.content.name, maxLines = 4, overflow = TextOverflow.Ellipsis) },
             text = { Text(stringResource(R.string.restore_question)) },
             confirmButton = {
-                TextButton(enabled = idle, onClick = { if (viewModel.start(Task.Restore(listOf(item)))) tapped = null }) {
+                TextButton(enabled = idle && !entry.volume.isReadOnly, onClick = { if (viewModel.start(Task.Restore(listOf(item)))) tapped = null }) {
                     Text(stringResource(R.string.restore))
                 }
             },
