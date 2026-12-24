@@ -13,12 +13,17 @@ data class Decision(val choice: Choice, val forAll: Boolean = false)
 data class Conflict(val source: File, val target: File, val remaining: Int)
 fun interface ConflictResolver { suspend fun decide(conflict: Conflict): Decision }
 
-enum class FailReason { MISSING, PROTECTED, INTO_ITSELF, EXISTS, NO_SPACE, IO }
-data class Failure(val file: File, val reason: FailReason)
+enum class FailReason { MISSING, PROTECTED, INTO_ITSELF, EXISTS, NO_SPACE, IO, READ_ONLY, TOO_LARGE, REMOVED }
+
+/** [full] is the volume without space, for [FailReason.NO_SPACE]. */
+data class Failure(val file: File, val reason: FailReason, val full: Volume? = null)
 
 sealed interface UndoStep {
     data class MoveBack(val from: File, val to: File) : UndoStep
     data class Restore(val item: TrashedItem) : UndoStep
+
+    /** [copy] is on another volume, [original] in the trash of the volume it came from. */
+    data class MoveBackAcross(val copy: File, val original: TrashedItem, val source: File) : UndoStep
 }
 
 /** [from] is now [to]. */
@@ -46,66 +51,68 @@ private const val FULL_BYTES = 1_000_000L
 
 /**
  * Everything that changes files. Nothing here overwrites or deletes for good:
- * what has to make room goes to the [trash], and one failed file never stops the others.
+ * what has to make room goes to the trash of its volume, and one failed file never stops the others.
  */
 class FileOperations(
-    val volume: Volume,
-    val trash: Trash,
-    val usableSpace: () -> Long = { volume.root.usableSpace },
+    /** The trash of the volume a file is on. Null if that volume is not attached. */
+    private val trashOf: (File) -> Trash?,
+    private val usableSpace: (Volume) -> Long = { it.root.usableSpace },
 ) {
     suspend fun copy(
         sources: List<File>, targetDir: File, resolver: ConflictResolver,
         isCancelled: () -> Boolean, onProgress: (Progress) -> Unit,
     ): Report {
-        val sizes = sources.associateWith { source -> source.walk().filter { it.isFile }.sumOf { it.length() } }
-        val total = sizes.values.sum()
-        // Files with a name conflict may still be skipped, so they are only checked one by one.
-        val certain = sources.filter { it.isIn(targetDir) || occupant(targetDir, it.name) == null }
-        if (certain.sumOf(sizes::getValue) > usableSpace()) {
-            return Report(done = 0, failures = sources.map { Failure(it, FailReason.NO_SPACE) })
-        }
-        var before = 0L
-        return transfer(sources, targetDir, resolver, isCancelled, after = { before += sizes.getValue(it) }) { source, target, occupant, log ->
-            if (sizes.getValue(source) > usableSpace()) throw FailedException(FailReason.NO_SPACE)
-            var done = before
-            onProgress(Progress(source.name, done, total))
-            val temp = trash.newTempFile()
-            try {
-                copyTree(source, temp, isCancelled) { name, bytes ->
-                    done += bytes
-                    onProgress(Progress(name, done, total))
-                }
-                place(temp, target, occupant)
-            } catch (e: IOException) {
-                // The reason has to be found before the unfinished copy makes room again.
-                throw if (isStorageFull(e)) FailedException(FailReason.NO_SPACE) else e
-            } finally {
-                trash.deleteTemp(temp)
-            }
+        val copier = Copier(sources, targetDir, isCancelled, onProgress)
+        copier.lackOfSpace(sources)?.let { return it }
+        return transfer(sources, targetDir, resolver, isCancelled, copier) { source, target, occupant, log ->
+            copier.copy(source) { temp -> place(temp, target, occupant) }
             log.changed += target
         }
     }
 
-    suspend fun move(sources: List<File>, targetDir: File, resolver: ConflictResolver): Report {
-        val (staying, moving) = sources.partition { it.exists() && it.isIn(targetDir) && !volume.isProtected(it) }
-        val report = transfer(moving, targetDir, resolver) { source, target, occupant, log ->
-            val replaced = place(source, target, occupant)
-            replaced?.let { log.undo += UndoStep.Restore(it) }
-            log.undo += UndoStep.MoveBack(from = target, to = source)
+    /** Within a volume, files are only renamed. To another one they are copied, and the originals go to the trash. */
+    suspend fun move(
+        sources: List<File>, targetDir: File, resolver: ConflictResolver,
+        isCancelled: () -> Boolean, onProgress: (Progress) -> Unit,
+    ): Report {
+        val (staying, moving) = sources.partition { it.exists() && it.isIn(targetDir) && !isProtected(it) }
+        val copier = Copier(moving.filter { crosses(it, targetDir) }, targetDir, isCancelled, onProgress)
+        copier.lackOfSpace(moving)?.let { return it }
+        val report = transfer(moving, targetDir, resolver, isCancelled, copier, changesSources = true) { source, target, occupant, log ->
+            if (crosses(source, targetDir)) copier.copy(source) { temp ->
+                val original = putInTrash(source)
+                val replaced = try {
+                    place(temp, target, occupant)
+                } catch (e: IOException) {
+                    takeBack(original, source)
+                    throw e
+                }
+                replaced?.let { log.undo += UndoStep.Restore(it) }
+                log.undo += UndoStep.MoveBackAcross(copy = target, original, source)
+            } else {
+                val replaced = place(source, target, occupant)
+                replaced?.let { log.undo += UndoStep.Restore(it) }
+                log.undo += UndoStep.MoveBack(from = target, to = source)
+            }
             log.changed += listOf(source, target)
             log.moved += Moved(source, target)
         }
         return report.copy(skipped = report.skipped + staying.size)
     }
 
+    /** Whether a move has to copy at least one of the [sources]. */
+    fun crossesVolumes(sources: List<File>, targetDir: File): Boolean = sources.any { crosses(it, targetDir) }
+
     suspend fun restore(items: List<TrashedItem>, resolver: ConflictResolver): Report {
         val log = Log()
         val decisions = Decisions(resolver, items.map { it.content })
         for ((index, item) in items.withIndex()) {
-            val original = File(volume.root, item.originalPath)
+            val original = originalOf(item)
             log.attempt(original, item.content) {
+                val trash = attachedTrash(item.content)
+                checkWritable(trash.volume)
                 if (!item.content.exists()) throw FailedException(FailReason.MISSING)
-                if (volume.isProtected(original)) throw FailedException(FailReason.PROTECTED)
+                if (trash.volume.isProtected(original)) throw FailedException(FailReason.PROTECTED)
                 val parent = original.parentFile!!
                 makeDirs(parent)
                 val plan = decisions.plan(item.content, parent, index)
@@ -126,13 +133,8 @@ class FileOperations(
     fun delete(files: List<File>): Report {
         val log = Log()
         for (file in files) log.attempt(file) {
-            checkSource(file)
-            val item = try {
-                trash.put(file)
-            } catch (e: IOException) {
-                throw if (isStorageFull(e)) FailedException(FailReason.NO_SPACE) else e
-            }
-            log.undo += UndoStep.Restore(item)
+            checkSource(file, changes = true)
+            log.undo += UndoStep.Restore(putInTrash(file))
             log.done++
             log.changed += file
         }
@@ -143,7 +145,7 @@ class FileOperations(
         if (file.name == newName) return Report(done = 0, skipped = 1)
         val log = Log()
         log.attempt(file) {
-            checkSource(file)
+            checkSource(file, changes = true)
             if (checkName(newName) != null) throw FailedException(FailReason.IO)
             val target = File(file.parentFile, newName)
             checkNewPlace(target)
@@ -173,32 +175,128 @@ class FileOperations(
 
     fun undo(steps: List<UndoStep>): Report {
         val log = Log()
-        for (step in steps.asReversed()) {
-            val (from, to) = when (step) {
-                is UndoStep.MoveBack -> step.from to step.to
-                is UndoStep.Restore -> step.item.content to File(volume.root, step.item.originalPath)
-            }
-            log.attempt(to, from) {
-                if (!from.exists()) throw FailedException(FailReason.MISSING)
-                val parent = to.parentFile!!
-                makeDirs(parent)
-                val target = if (to.exists() && !differsOnlyInCase(from, to)) File(parent, freeNameIn(parent, to.name, from.isDirectory)) else to
-                moveOrChangeCase(from, target)
-                when (step) {
-                    is UndoStep.Restore -> trash.forget(step.item)
-                    is UndoStep.MoveBack -> log.moved += Moved(from, target)
-                }
+        for (step in steps.asReversed()) when (step) {
+            is UndoStep.MoveBack -> log.attempt(step.to, step.from) {
+                val target = moveBack(step.from, step.to)
+                log.moved += Moved(step.from, target)
                 log.done++
-                log.changed += listOf(from, target).filterNot(volume::isProtected)
+                log.changed += listOf(step.from, target)
+            }
+            is UndoStep.Restore -> log.attempt(originalOf(step.item), step.item.content) {
+                log.changed += takeOutOfTrash(step.item, originalOf(step.item))
+                log.done++
+            }
+            is UndoStep.MoveBackAcross -> {
+                // The original comes first: whatever happens to the copy, the file is back.
+                log.attempt(step.source, step.original.content) {
+                    val target = takeOutOfTrash(step.original, step.source)
+                    log.moved += Moved(step.copy, target)
+                    log.done++
+                    log.changed += listOf(step.copy, target)
+                }
+                // Without the original, the copy is the only one within reach.
+                if (!step.original.content.exists() && step.copy.exists()) log.attempt(step.copy) { putInTrash(step.copy) }
             }
         }
         return log.report()
     }
 
+    private fun takeOutOfTrash(item: TrashedItem, to: File): File {
+        val target = moveBack(item.content, to)
+        attachedTrash(item.content).forget(item)
+        return target
+    }
+
+    /** Returns where [from] is now: [to], or a free name next to it. */
+    private fun moveBack(from: File, to: File): File {
+        checkWritable(attachedTrash(from).volume)
+        if (!from.exists()) throw FailedException(FailReason.MISSING)
+        val parent = to.parentFile!!
+        makeDirs(parent)
+        val target = if (to.exists() && !differsOnlyInCase(from, to)) File(parent, freeNameIn(parent, to.name, from.isDirectory)) else to
+        moveOrChangeCase(from, target)
+        return target
+    }
+
+    /** Where [item] was, or [TrashedItem.content] while its volume is not attached. */
+    private fun originalOf(item: TrashedItem) =
+        trashOf(item.content)?.let { File(it.volume.root, item.originalPath) } ?: item.content
+
+    private fun putInTrash(file: File): TrashedItem {
+        val trash = attachedTrash(file)
+        return try {
+            trash.put(file)
+        } catch (e: IOException) {
+            throw withReason(e, trash.volume)
+        }
+    }
+
+    /** Copies to [targetDir] by way of the temporary folder there and keeps track of the progress. */
+    private inner class Copier(
+        sources: List<File>, private val targetDir: File, private val isCancelled: () -> Boolean, private val onProgress: (Progress) -> Unit,
+    ) {
+        private inner class Size(source: File) {
+            private val files = source.walk().filter { it.isFile }.map { it.length() }.toList()
+            val bytes = files.sum()
+            val isTooLarge = files.any { it > (trashOf(targetDir)?.volume?.maxFileSize ?: Long.MAX_VALUE) }
+        }
+
+        private val sizes = sources.associateWith(::Size)
+        private val total = sizes.values.sumOf { it.bytes }
+        private var before = 0L
+
+        /** The report if there is no room for what will be copied for certain. Any other obstacle is found file by file. */
+        fun lackOfSpace(all: List<File>): Report? {
+            val volume = trashOf(targetDir)?.volume ?: return null
+            if (volume.isReadOnly || !volume.root.exists()) return null
+            // Files with a name conflict may still be skipped, so they are only checked one by one.
+            val certain = sizes.filter { (source, size) ->
+                !size.isTooLarge && (source.isIn(targetDir) || occupant(targetDir, source.name) == null)
+            }
+            if (certain.values.sumOf { it.bytes } <= usableSpace(volume)) return null
+            return Report(done = 0, failures = all.map { Failure(it, FailReason.NO_SPACE, volume) })
+        }
+
+        fun check(source: File) {
+            if (sizes[source]?.isTooLarge == true) throw FailedException(FailReason.TOO_LARGE)
+        }
+
+        fun finished(source: File) {
+            before += sizes[source]?.bytes ?: 0
+        }
+
+        /** [finish] gets the complete copy and puts it in its place. */
+        fun copy(source: File, finish: (File) -> Unit) {
+            val trash = attachedTrash(targetDir)
+            val volume = trash.volume
+            if (sizes.getValue(source).bytes > usableSpace(volume)) throw FailedException(FailReason.NO_SPACE, volume)
+            var done = before
+            try {
+                val temp = trash.newTempFile()
+                try {
+                    onProgress(Progress(source.name, done, total))
+                    // On anything that can be pulled out, a file is only complete once it has really been written.
+                    copyTree(source, temp, sync = !volume.isPrimary, isCancelled) { name, bytes ->
+                        done += bytes
+                        onProgress(Progress(name, done, total))
+                    }
+                    finish(temp)
+                } catch (e: IOException) {
+                    // The reason has to be found before the unfinished copy makes room again.
+                    throw withReason(e, volume)
+                } finally {
+                    trash.deleteTemp(temp)
+                }
+            } catch (e: IOException) {
+                throw withReason(e, volume)
+            }
+        }
+    }
+
     /** What copy and move have in common: checks, name conflicts and going on after a failure. */
     private suspend fun transfer(
         sources: List<File>, targetDir: File, resolver: ConflictResolver,
-        isCancelled: () -> Boolean = { false }, after: (File) -> Unit = {},
+        isCancelled: () -> Boolean, copier: Copier, changesSources: Boolean = false,
         run: (source: File, target: File, occupant: File?, log: Log) -> Unit,
     ): Report {
         val log = Log()
@@ -207,10 +305,11 @@ class FileOperations(
         for ((index, source) in sources.withIndex()) {
             if (isCancelled()) cancelled = true
             if (cancelled) break
-            log.attempt(source) {
-                checkSource(source)
+            log.attempt(source, other = targetDir) {
+                checkSource(source, changesSources)
                 checkTarget(targetDir)
                 if (targetDir.isSameOrInside(source)) throw FailedException(FailReason.INTO_ITSELF)
+                copier.check(source)
                 val plan = decisions.plan(source, targetDir, index)
                 try {
                     if (plan != null) {
@@ -224,8 +323,10 @@ class FileOperations(
                     cancelled = true
                 }
             }
+            // Everything else would fail for the same reason.
+            if (log.failures.lastOrNull()?.reason == FailReason.REMOVED) break
             cancelled = cancelled || decisions.cancelled
-            after(source)
+            copier.finished(source)
         }
         return log.report(cancelled)
     }
@@ -261,7 +362,7 @@ class FileOperations(
                     if (occupant.isDirectory && toCome.any { it.isSameOrInside(occupant) } || source.isSameOrInside(occupant)) {
                         throw FailedException(FailReason.INTO_ITSELF)
                     }
-                    if (volume.isProtected(occupant)) throw FailedException(FailReason.PROTECTED)
+                    if (isProtected(occupant)) throw FailedException(FailReason.PROTECTED)
                     Plan(File(targetDir, source.name), occupant)
                 }
                 Choice.SKIP -> null
@@ -275,21 +376,24 @@ class FileOperations(
 
     /** Puts [from] at [target]; an [occupant] goes to the trash first and comes back if that fails. */
     private fun place(from: File, target: File, occupant: File?): TrashedItem? {
-        val replaced = occupant?.let(trash::put)
+        val replaced = occupant?.let(::putInTrash)
         try {
             moveToFreePlace(from, target)
         } catch (e: IOException) {
-            if (replaced != null) {
-                try {
-                    moveToFreePlace(replaced.content, occupant)
-                    trash.forget(replaced)
-                } catch (_: IOException) {
-                    // It stays in the trash and can be restored from there.
-                }
-            }
+            if (replaced != null) takeBack(replaced, occupant)
             throw e
         }
         return replaced
+    }
+
+    /** Puts [item] back after a failure. */
+    private fun takeBack(item: TrashedItem, to: File) {
+        try {
+            moveToFreePlace(item.content, to)
+            trashOf(item.content)?.forget(item)
+        } catch (_: IOException) {
+            // It stays in the trash and can be restored from there.
+        }
     }
 
     /** An atomic move silently overwrites the target, so the check comes right before it. */
@@ -315,12 +419,14 @@ class FileOperations(
     private fun differsOnlyInCase(a: File, b: File) =
         a.parentFile == b.parentFile && a.name != b.name && a.name.equals(b.name, ignoreCase = true)
 
-    private fun copyTree(from: File, to: File, isCancelled: () -> Boolean, onBytes: (name: String, bytes: Long) -> Unit) {
+    private fun copyTree(
+        from: File, to: File, sync: Boolean, isCancelled: () -> Boolean, onBytes: (name: String, bytes: Long) -> Unit,
+    ) {
         if (isCancelled()) throw CopyCancelled()
         if (from.isDirectory) {
             val children = from.listFiles() ?: throw IOException("Cannot read $from")
             if (!to.mkdir()) throw IOException("Cannot create $to")
-            children.forEach { copyTree(it, File(to, it.name), isCancelled, onBytes) }
+            children.forEach { copyTree(it, File(to, it.name), sync, isCancelled, onBytes) }
             return
         }
         val modified = from.lastModified()
@@ -334,28 +440,45 @@ class FileOperations(
                     onBytes(from.name, count.toLong())
                     if (isCancelled()) throw CopyCancelled()
                 }
+                if (sync) output.fd.sync()
             }
         }
         to.setLastModified(modified)
     }
 
-    private fun checkSource(file: File) {
+    private fun crosses(source: File, targetDir: File) = trashOf(source)?.volume?.root != trashOf(targetDir)?.volume?.root
+
+    /** What is on no attached volume is nothing to touch either. */
+    private fun isProtected(file: File) = trashOf(file)?.volume?.isProtected(file) != false
+
+    private fun isRemoved(file: File) = trashOf(file)?.volume?.root?.exists() != true
+
+    private fun attachedTrash(file: File): Trash =
+        if (isRemoved(file)) throw FailedException(FailReason.REMOVED) else trashOf(file) ?: throw FailedException(FailReason.REMOVED)
+
+    private fun checkWritable(volume: Volume) {
+        if (volume.isReadOnly) throw FailedException(FailReason.READ_ONLY)
+    }
+
+    private fun checkSource(file: File, changes: Boolean) {
+        val volume = attachedTrash(file).volume
         if (volume.isProtected(file)) throw FailedException(FailReason.PROTECTED)
+        if (changes) checkWritable(volume)
         if (!file.exists()) throw FailedException(FailReason.MISSING)
     }
 
+    /** The root and "Android" are protected themselves but take new files. */
     private fun checkTarget(dir: File) {
-        if (!canWriteInto(dir)) throw FailedException(FailReason.PROTECTED)
+        val volume = attachedTrash(dir).volume
+        if (volume.isProtected(File(dir, "x"))) throw FailedException(FailReason.PROTECTED)
+        checkWritable(volume)
         if (!dir.isDirectory) throw FailedException(FailReason.MISSING)
     }
 
     /** Nothing may become a trash folder or a folder of Android. */
     private fun checkNewPlace(target: File) {
-        if (volume.isProtected(target)) throw FailedException(FailReason.PROTECTED)
+        if (isProtected(target)) throw FailedException(FailReason.PROTECTED)
     }
-
-    /** The root and "Android" are protected themselves but take new files. */
-    private fun canWriteInto(dir: File) = dir.isSameOrInside(volume.root) && !volume.isProtected(File(dir, "x"))
 
     private fun File.isIn(dir: File) = parentFile != null && parentFile!!.isSameOrInside(dir) && dir.isSameOrInside(parentFile!!)
 
@@ -373,13 +496,22 @@ class FileOperations(
         if (!dir.mkdirs() && !dir.isDirectory) throw IOException("Cannot create $dir")
     }
 
-    private fun isStorageFull(e: IOException) = e !is FailedException && e !is FileAlreadyExistsException &&
-        (usableSpace() < FULL_BYTES || e.message.orEmpty().contains("ENOSPC"))
+    /** [e] with the reason why writing to [volume] failed, as far as that can be told. */
+    private fun withReason(e: IOException, volume: Volume): IOException {
+        val message = e.message.orEmpty()
+        return when {
+            e is FailedException || e is FileAlreadyExistsException -> e
+            !volume.root.exists() -> FailedException(FailReason.REMOVED)
+            "EFBIG" in message -> FailedException(FailReason.TOO_LARGE)
+            usableSpace(volume) < FULL_BYTES || "ENOSPC" in message -> FailedException(FailReason.NO_SPACE, volume)
+            else -> e
+        }
+    }
 
-    private class FailedException(val reason: FailReason) : IOException(reason.name)
+    private class FailedException(val reason: FailReason, val full: Volume? = null) : IOException(reason.name)
     private class CopyCancelled : Exception()
 
-    private class Log {
+    private inner class Log {
         var done = 0
         var skipped = 0
         val failures = mutableListOf<Failure>()
@@ -387,8 +519,8 @@ class FileOperations(
         val changed = mutableListOf<File>()
         val moved = mutableListOf<Moved>()
 
-        /** [source] is what the action moves, if that is not [file] itself. */
-        inline fun attempt(file: File, source: File = file, action: () -> Unit) {
+        /** [source] is what the action moves, if that is not [file] itself; [other] is on the second volume involved. */
+        inline fun attempt(file: File, source: File = file, other: File = source, action: () -> Unit) {
             try {
                 action()
             } catch (e: IOException) {
@@ -397,9 +529,11 @@ class FileOperations(
                     when {
                         e is FailedException -> e.reason
                         e is FileAlreadyExistsException -> FailReason.EXISTS
+                        isRemoved(source) || isRemoved(other) -> FailReason.REMOVED
                         !source.exists() -> FailReason.MISSING
                         else -> FailReason.IO
                     },
+                    (e as? FailedException)?.full,
                 )
             }
         }

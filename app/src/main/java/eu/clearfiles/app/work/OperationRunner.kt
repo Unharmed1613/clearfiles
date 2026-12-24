@@ -11,6 +11,7 @@ import eu.clearfiles.app.core.Failure
 import eu.clearfiles.app.core.FileOperations
 import eu.clearfiles.app.core.Progress
 import eu.clearfiles.app.core.Report
+import eu.clearfiles.app.core.Trash
 import eu.clearfiles.app.core.TrashedItem
 import eu.clearfiles.app.core.UndoStep
 import java.io.File
@@ -47,10 +48,9 @@ data class Finished(val task: Task, val report: Report)
 class OperationRunner(
     private val context: Context,
     private val operations: FileOperations,
+    private val trash: Trash,
     private val scope: CoroutineScope,
 ) {
-    private val trash = operations.trash
-
     /** Held by whatever changes files, including the automatic purge. */
     private val mutex = Mutex()
     private val _running = MutableStateFlow<Task?>(null)
@@ -128,7 +128,7 @@ class OperationRunner(
 
     private suspend fun run(task: Task): Report = when (task) {
         is Task.Copy -> operations.copy(task.sources, task.targetDir, resolver, { cancelled }) { _progress.value = it }
-        is Task.Move -> operations.move(task.sources, task.targetDir, resolver)
+        is Task.Move -> operations.move(task.sources, task.targetDir, resolver, { cancelled }) { _progress.value = it }
         is Task.Restore -> operations.restore(task.items, resolver)
         is Task.Delete -> operations.delete(task.files)
         is Task.Rename -> operations.rename(task.file, task.newName)
@@ -143,7 +143,7 @@ class OperationRunner(
         return Report(done = gone.size, failures = left.map { Failure(originalFile(it), FailReason.IO) })
     }
 
-    private fun originalFile(item: TrashedItem) = File(operations.volume.root, item.originalPath)
+    private fun originalFile(item: TrashedItem) = File(trash.volume.root, item.originalPath)
 
     /** A storage that fails in an unforeseen way must not take the app down or look like success. */
     private fun unexpected(task: Task): Report {

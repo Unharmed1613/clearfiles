@@ -21,7 +21,7 @@ class ClearFilesApp : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val volume by lazy { Volume(Environment.getExternalStorageDirectory(), BuildConfig.TRASH_NAME) }
     val trash by lazy { Trash(volume) }
-    val runner by lazy { OperationRunner(this, FileOperations(volume, trash), scope) }
+    val runner by lazy { OperationRunner(this, FileOperations({ trash }), trash, scope) }
     val index by lazy { FileIndex(volume, { kindOf(it) }) }
     val viewSettings by lazy { ViewSettings(this) }
     val favorites by lazy { FavoriteStore(this) }

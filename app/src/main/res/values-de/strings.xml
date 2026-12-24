@@ -79,6 +79,9 @@
     <string name="fail_exists">Name schon vorhanden</string>
     <string name="fail_no_space">Zu wenig freier Speicher</string>
     <string name="fail_io">Ließ sich nicht lesen oder schreiben</string>
+    <string name="fail_read_only">Speicher ist schreibgeschützt</string>
+    <string name="fail_too_large">Zu groß für diesen Speicher (höchstens 4 GB)</string>
+    <string name="fail_removed">Speicher wurde entfernt</string>
     <string name="detail_kind">Art</string>
     <string name="detail_size">Größe</string>
     <string name="detail_date">Geändert</string>

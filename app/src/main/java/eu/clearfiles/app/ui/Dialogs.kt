@@ -255,6 +255,9 @@ private fun FailReason.label() = when (this) {
     FailReason.EXISTS -> R.string.fail_exists
     FailReason.NO_SPACE -> R.string.fail_no_space
     FailReason.IO -> R.string.fail_io
+    FailReason.READ_ONLY -> R.string.fail_read_only
+    FailReason.TOO_LARGE -> R.string.fail_too_large
+    FailReason.REMOVED -> R.string.fail_removed
 }
 
 /** Says what failed and why, and what went well all the same. */

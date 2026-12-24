@@ -80,6 +80,9 @@
     <string name="fail_exists">Name already exists</string>
     <string name="fail_no_space">Not enough free space</string>
     <string name="fail_io">Could not be read or written</string>
+    <string name="fail_read_only">Storage is read-only</string>
+    <string name="fail_too_large">Too large for this storage (4 GB at most)</string>
+    <string name="fail_removed">Storage was removed</string>
     <string name="detail_kind">Type</string>
     <string name="detail_size">Size</string>
     <string name="detail_date">Modified</string>

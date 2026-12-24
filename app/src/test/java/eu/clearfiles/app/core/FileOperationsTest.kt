@@ -16,7 +16,11 @@ class FileOperationsTest {
     private lateinit var volume: Volume
     private lateinit var trash: Trash
     private lateinit var operations: FileOperations
+    private lateinit var cardRoot: File
+    private lateinit var card: Volume
+    private lateinit var cardTrash: Trash
     private var space = Long.MAX_VALUE
+    private var cardSpace = Long.MAX_VALUE
     private val asked = mutableListOf<Conflict>()
     private val never = ConflictResolver { error("Must not ask: $it") }
 
@@ -24,7 +28,18 @@ class FileOperationsTest {
         root = temp.newFolder("root")
         volume = Volume(root, ".clearfiles-trash")
         trash = Trash(volume)
-        operations = FileOperations(volume, trash) { space }
+        cardRoot = temp.newFolder("card")
+        useCard()
+    }
+
+    /** Whether two folders are on different volumes is up to the operations, not to the file system of the test. */
+    private fun useCard(isReadOnly: Boolean = false, maxFileSize: Long = Long.MAX_VALUE) {
+        card = Volume(cardRoot, ".clearfiles-trash", id = "1234-ABCD", isReadOnly = isReadOnly, maxFileSize = maxFileSize)
+        cardTrash = Trash(card)
+        operations = FileOperations(
+            { file -> listOf(trash, cardTrash).find { file.isSameOrInside(it.volume.root) } },
+            { if (it == card) cardSpace else space },
+        )
     }
 
     private fun path(path: String) = File(root, path)
@@ -42,8 +57,10 @@ class FileOperationsTest {
         isCancelled: () -> Boolean = { false }, onProgress: (Progress) -> Unit = {},
     ) = runBlocking { operations.copy(sources.toList(), to, resolver, isCancelled, onProgress) }
 
-    private fun move(vararg sources: File, to: File, resolver: ConflictResolver = never) =
-        runBlocking { operations.move(sources.toList(), to, resolver) }
+    private fun move(
+        vararg sources: File, to: File, resolver: ConflictResolver = never,
+        isCancelled: () -> Boolean = { false }, onProgress: (Progress) -> Unit = {},
+    ) = runBlocking { operations.move(sources.toList(), to, resolver, isCancelled, onProgress) }
 
     private fun Report.reasons() = failures.map { it.reason }
     private fun assertDone(count: Int, report: Report) {
@@ -465,5 +482,246 @@ class FileOperationsTest {
         assertEquals(listOf(FailReason.INTO_ITSELF), report.reasons())
         assertEquals("x", path("c/x.txt").readText())
         assertTrue(path("a/docs/new.txt").exists())
+    }
+
+    // Between two volumes
+
+    private fun onCard(path: String) = File(cardRoot, path)
+    private fun cardFile(path: String, text: String = path) = onCard(path).apply { parentFile!!.mkdirs(); writeText(text) }
+    private fun assertCardTempEmpty() = assertEquals(emptyList<File>(), File(card.trashDir, "tmp").listFiles().orEmpty().toList())
+    private fun trashed(trash: Trash) = trash.items().map { it.originalPath to it.content.readText() }
+
+    @Test fun copyToCardUsesTempAndSpaceOfCard() {
+        file("a.txt", "x")
+        space = 0
+        assertDone(1, copy(path("a.txt"), to = cardRoot))
+        assertEquals("x", onCard("a.txt").readText())
+        assertTrue(path("a.txt").exists())
+        assertFalse(volume.trashDir.exists())
+        assertCardTempEmpty()
+    }
+
+    @Test fun moveToCardKeepsOriginalInTrash() {
+        file("a.txt", "x").setLastModified(1_600_000_000_000)
+        assertDone(1, move(path("a.txt"), to = cardRoot))
+        assertEquals("x", onCard("a.txt").readText())
+        assertEquals(1_600_000_000_000, onCard("a.txt").lastModified())
+        assertFalse(path("a.txt").exists())
+        assertEquals(listOf("a.txt" to "x"), trashed(trash))
+        assertEquals(emptyList<TrashedItem>(), cardTrash.items())
+        assertCardTempEmpty()
+    }
+
+    @Test fun moveToCardReportsMoved() {
+        file("a.txt", "x")
+        val report = move(path("a.txt"), to = cardRoot)
+        assertEquals(listOf(Moved(path("a.txt"), onCard("a.txt"))), report.moved)
+        assertEquals(listOf(UndoStep.MoveBackAcross(onCard("a.txt"), trash.items().single(), path("a.txt"))), report.undo)
+        assertEquals(listOf(path("a.txt"), onCard("a.txt")), report.changed)
+    }
+
+    @Test fun moveFolderToCardKeepsTree() {
+        file("dir/sub/a.txt", "x")
+        dir("dir/empty")
+        assertDone(1, move(path("dir"), to = cardRoot))
+        assertEquals("x", onCard("dir/sub/a.txt").readText())
+        assertTrue(onCard("dir/empty").isDirectory)
+        assertFalse(path("dir").exists())
+    }
+
+    @Test fun moveToCardReplaces() {
+        file("a.txt", "new")
+        cardFile("a.txt", "old")
+        assertDone(1, move(path("a.txt"), to = cardRoot, resolver = always(Choice.REPLACE)))
+        assertEquals("new", onCard("a.txt").readText())
+        assertEquals(listOf("a.txt" to "old"), trashed(cardTrash))
+        assertEquals(listOf("a.txt" to "new"), trashed(trash))
+    }
+
+    @Test fun undoOfMoveToCard() {
+        file("a.txt", "new")
+        cardFile("a.txt", "old")
+        val report = operations.undo(move(path("a.txt"), to = cardRoot, resolver = always(Choice.REPLACE)).undo)
+        assertEquals(emptyList<Failure>(), report.failures)
+        assertEquals("new", path("a.txt").readText())
+        assertEquals("old", onCard("a.txt").readText())
+        assertEquals(emptyList<TrashedItem>(), trash.items())
+        assertEquals(listOf("a.txt" to "new"), trashed(cardTrash))
+        assertEquals(listOf(Moved(onCard("a.txt"), path("a.txt"))), report.moved)
+    }
+
+    @Test fun undoWithOccupiedOldPlace() {
+        file("a.txt", "1")
+        val moved = move(path("a.txt"), to = cardRoot)
+        file("a.txt", "2")
+        assertDone(1, operations.undo(moved.undo))
+        assertEquals("2", path("a.txt").readText())
+        assertEquals("1", path("a (1).txt").readText())
+    }
+
+    @Test fun undoAfterCopyIsGone() {
+        file("a.txt", "x")
+        val moved = move(path("a.txt"), to = cardRoot)
+        onCard("a.txt").delete()
+        assertDone(1, operations.undo(moved.undo))
+        assertEquals("x", path("a.txt").readText())
+    }
+
+    @Test fun undoAfterCardIsGoneBringsAllOriginalsBack() {
+        val sources = listOf("a", "b").map { cardFile(it, "old"); file(it, "new") }.toTypedArray()
+        val moved = move(*sources, to = cardRoot, resolver = always(Choice.REPLACE))
+        cardRoot.deleteRecursively()
+        val report = operations.undo(moved.undo)
+        assertEquals(listOf("new", "new"), sources.map { it.readText() })
+        assertEquals(listOf(FailReason.REMOVED, FailReason.REMOVED), report.reasons())
+    }
+
+    @Test fun cancelledMoveToCard() {
+        path("big").writeBytes(ByteArray(2_000_000))
+        var chunks = 0
+        val report = move(path("big"), to = cardRoot, isCancelled = { chunks >= 2 }, onProgress = { if (it.bytesDone > 0) chunks++ })
+        assertTrue(report.cancelled)
+        assertEquals(0, report.done)
+        assertEquals(2_000_000, path("big").length())
+        assertFalse(onCard("big").exists())
+        assertEquals(emptyList<TrashedItem>(), trash.items())
+        assertCardTempEmpty()
+    }
+
+    @Test fun failedPlaceBringsOriginalBack() {
+        file("a.txt", "x")
+        val report = move(path("a.txt"), to = cardRoot, onProgress = { if (it.bytesDone > 0) cardFile("a.txt", "other") })
+        assertEquals(listOf(FailReason.EXISTS), report.reasons())
+        assertEquals("x", path("a.txt").readText())
+        assertEquals("other", onCard("a.txt").readText())
+        assertEquals(emptyList<TrashedItem>(), trash.items())
+        assertEquals(emptyList<UndoStep>(), report.undo)
+        assertCardTempEmpty()
+    }
+
+    @Test fun moveWithinCardOnlyRenames() {
+        cardFile("a.txt", "x")
+        onCard("to").mkdir()
+        var progress = 0
+        val report = move(onCard("a.txt"), to = onCard("to"), onProgress = { progress++ })
+        assertDone(1, report)
+        assertEquals(0, progress)
+        assertEquals("x", onCard("to/a.txt").readText())
+        assertEquals(emptyList<TrashedItem>(), cardTrash.items())
+        assertEquals(listOf(UndoStep.MoveBack(onCard("to/a.txt"), onCard("a.txt"))), report.undo)
+    }
+
+    @Test fun mixedSelectionMovesFromBothVolumes() {
+        file("a.txt", "a")
+        cardFile("b.txt", "b")
+        onCard("to").mkdir()
+        assertDone(2, move(path("a.txt"), onCard("b.txt"), to = onCard("to")))
+        assertEquals("a", onCard("to/a.txt").readText())
+        assertEquals("b", onCard("to/b.txt").readText())
+        assertEquals(listOf("a.txt"), trash.items().map { it.originalPath })
+        assertEquals(emptyList<TrashedItem>(), cardTrash.items())
+    }
+
+    @Test fun moveToCardWithoutSpace() {
+        file("a.txt", "12345")
+        cardSpace = 4
+        val report = move(path("a.txt"), to = cardRoot)
+        assertEquals(listOf(Failure(path("a.txt"), FailReason.NO_SPACE, card)), report.failures)
+        assertEquals("12345", path("a.txt").readText())
+        assertEquals(emptyList<TrashedItem>(), trash.items())
+    }
+
+    @Test fun moveWithinCardNeedsNoSpace() {
+        cardFile("a.txt", "12345")
+        onCard("to").mkdir()
+        cardSpace = 0
+        assertDone(1, move(onCard("a.txt"), to = onCard("to")))
+    }
+
+    @Test fun deleteOnCardUsesTrashOfCard() {
+        cardFile("x/a", "1")
+        assertDone(1, operations.delete(listOf(onCard("x/a"))))
+        assertEquals(listOf("x/a" to "1"), trashed(cardTrash))
+        assertEquals(emptyList<TrashedItem>(), trash.items())
+    }
+
+    @Test fun restoreOnCardGoesBackToCard() {
+        cardFile("x/a", "1")
+        operations.delete(listOf(onCard("x/a")))
+        assertDone(1, restore(cardTrash.items().single()))
+        assertEquals("1", onCard("x/a").readText())
+        assertEquals(emptyList<TrashedItem>(), cardTrash.items())
+    }
+
+    @Test fun readOnlyVolume() {
+        cardFile("a.txt", "x")
+        file("b.txt")
+        useCard(isReadOnly = true)
+        // Android reports no free space here, but that is not the reason.
+        cardSpace = 0
+        assertDone(1, copy(onCard("a.txt"), to = root))
+        val before = cardRoot.walk().toList()
+        val expected = listOf(FailReason.READ_ONLY)
+        assertEquals(expected, copy(path("b.txt"), to = cardRoot).reasons())
+        assertEquals(expected, move(path("b.txt"), to = cardRoot).reasons())
+        assertEquals(expected, move(onCard("a.txt"), to = dir("to")).reasons())
+        assertEquals(expected, operations.delete(listOf(onCard("a.txt"))).reasons())
+        assertEquals(expected, operations.rename(onCard("a.txt"), "c").reasons())
+        assertEquals(expected, operations.createFolder(cardRoot, "c").reasons())
+        assertEquals(before, cardRoot.walk().toList())
+        assertTrue(path("b.txt").exists())
+        assertEquals(emptyList<File>(), path("to").listFiles()!!.toList())
+    }
+
+    @Test fun fileTooLargeForVolume() {
+        file("big", "12345678901")
+        file("dir/big", "12345678901")
+        file("ok", "1234567890")
+        useCard(maxFileSize = 10)
+        cardSpace = 15 // Too little for the large files, which are not copied anyway.
+        for (copy in listOf(true, false)) {
+            val names = mutableListOf<String>()
+            val sources = arrayOf(path("big"), path("dir"), path("ok"))
+            val report = if (copy) copy(*sources, to = cardRoot, onProgress = { names += it.name })
+            else move(*sources, to = cardRoot, onProgress = { names += it.name })
+            assertEquals(listOf(FailReason.TOO_LARGE, FailReason.TOO_LARGE), report.reasons())
+            assertEquals(1, report.done)
+            assertEquals(setOf("ok"), names.toSet())
+            assertTrue(path("big").exists() && path("dir/big").exists())
+            onCard("ok").delete()
+        }
+    }
+
+    @Test fun removedVolumeStopsOnce() {
+        for (copy in listOf(true, false)) {
+            cardRoot.mkdir()
+            val sources = listOf("a", "b", "c").map { file(it) }.toTypedArray()
+            val names = mutableSetOf<String>()
+            val pull: (Progress) -> Unit = { names += it.name; cardRoot.deleteRecursively() }
+            val report = if (copy) copy(*sources, to = cardRoot, onProgress = pull) else move(*sources, to = cardRoot, onProgress = pull)
+            assertEquals(listOf(Failure(path("a"), FailReason.REMOVED)), report.failures)
+            assertEquals(setOf("a"), names)
+            assertFalse(report.cancelled)
+            assertEquals(listOf("a", "b", "c"), sources.map { it.readText() })
+            assertEquals(emptyList<TrashedItem>(), trash.items())
+        }
+    }
+
+    @Test fun unknownVolumeIsRemoved() {
+        val elsewhere = File(temp.newFolder("elsewhere"), "a").apply { writeText("x") }
+        file("a")
+        val expected = listOf(FailReason.REMOVED)
+        assertEquals(expected, copy(elsewhere, to = root).reasons())
+        assertEquals(expected, move(path("a"), to = elsewhere.parentFile!!).reasons())
+        assertEquals(expected, operations.delete(listOf(elsewhere)).reasons())
+        assertEquals(expected, operations.rename(elsewhere, "b").reasons())
+        assertEquals(expected, operations.createFolder(elsewhere.parentFile!!, "b").reasons())
+        assertEquals(expected, restore(TrashedItem("x", elsewhere, "a", 0)).reasons())
+        assertTrue(elsewhere.exists() && path("a").exists())
+    }
+
+    @Test fun crossesVolumes() {
+        assertTrue(operations.crossesVolumes(listOf(path("a"), onCard("b")), cardRoot))
+        assertFalse(operations.crossesVolumes(listOf(onCard("b")), onCard("to")))
     }
 }
